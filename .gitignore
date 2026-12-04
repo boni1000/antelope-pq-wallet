@@ -6,3 +6,4 @@ contracts/**/*.o
 contracts/**/*.wasm
 *.log
 .DS_Store
+safari/
