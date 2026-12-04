@@ -1,0 +1,178 @@
+// End-to-end test: the built extension in Chromium (Playwright) against a dev chain with pqauth, relayer and faucet,
+// reached through example/serve.mjs at BASE (default http://localhost:28952). Run `npm run build` first.
+import { chromium } from 'playwright'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const EXT = new URL('../dist/extension', import.meta.url).pathname
+const BASE = process.env.BASE || 'http://localhost:28952'
+const OTHER = BASE.replace('localhost', '127.0.0.1') // another origin, never connected
+const PW = 'test-password-1'
+const RDNS = 'io.github.boni1000.antelope-pq-wallet'
+
+let failed = 0
+const check = (name, ok, extra = '') => {
+  if (!ok) failed++
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? '  ' + extra : ''}`)
+}
+
+async function launch() {
+  const dir = mkdtempSync(join(tmpdir(), 'pqw-e2e-'))
+  const ctx = await chromium.launchPersistentContext(dir, {
+    channel: 'chromium',
+    headless: process.env.HEADED ? false : true,
+    args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
+  })
+  const sw = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent('serviceworker'))
+  const id = new URL(sw.url()).host
+  const pages = []
+  ctx.on('page', (p) => pages.push(p))
+  async function nextApproval(timeout = 30000) {
+    const t0 = Date.now()
+    while (Date.now() - t0 < timeout) {
+      for (const p of pages) if (!p.seen && p.url().includes('/approve.html')) { p.seen = true; return p }
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    throw new Error('no approval window appeared')
+  }
+  async function answer(approve, password) {
+    const p = await nextApproval()
+    await p.waitForFunction(() => document.getElementById('title')?.textContent !== 'Request' || document.getElementById('error')?.textContent)
+    const view = { title: await p.textContent('#title'), body: await p.textContent('#body'), pwShown: await p.isVisible('#pw') }
+    if (password) await p.fill('#pw', password)
+    await p.click(approve ? '#btn-approve' : '#btn-reject')
+    return view
+  }
+  return { ctx, id, dir, answer }
+}
+
+async function popupOf(w) {
+  const p = await w.ctx.newPage()
+  await p.goto(`chrome-extension://${w.id}/popup.html`)
+  return p
+}
+
+async function exttest(w, page, url) {
+  await page.goto(url)
+  await page.waitForFunction(() => /EXTTEST (OK|FAIL)/.test(document.getElementById('log')?.textContent ?? ''), null, { timeout: 60000 })
+  return page.textContent('#log')
+}
+
+// direct provider calls from a page, as a dApp without WharfKit would make them
+function callProvider(page, method, params) {
+  return page.evaluate(
+    async ({ method, params, rdns }) => {
+      const provider = await new Promise((resolve, reject) => {
+        const on = (e) => e.detail?.info?.rdns === rdns && resolve(e.detail.provider)
+        window.addEventListener('eip6963:announceProvider', on)
+        window.dispatchEvent(new Event('eip6963:requestProvider'))
+        setTimeout(() => reject(new Error('no provider')), 2000)
+      })
+      try {
+        return { result: await provider.request({ method, params }) }
+      } catch (e) {
+        return { error: String(e.message) }
+      }
+    },
+    { method, params, rdns: RDNS }
+  )
+}
+
+// ---------------- run ----------------
+const A = await launch()
+check('extension loaded', !!A.id, A.id)
+
+// 1. create a wallet in the popup
+const popup = await popupOf(A)
+await popup.click('#btn-create')
+const words = await popup.getAttribute('#mnemonic', 'data-mnemonic')
+check('a 24-word phrase is shown', words?.split(' ').length === 24)
+await popup.click('#btn-create-confirm')
+check('creating needs the "written down" box', (await popup.textContent('#error')).includes('written'))
+await popup.check('#saved')
+await popup.fill('#pw1', PW)
+await popup.fill('#pw2', PW)
+await popup.click('#btn-create-confirm')
+await popup.waitForSelector('#view-main:not(.hidden)')
+const fingerprint = await popup.textContent('#fingerprint')
+check('wallet created and unlocked', /^[0-9a-f]{4}(-[0-9a-f]{4}){3}$/.test(fingerprint), fingerprint)
+
+// 2. a test account from the faucet
+await popup.waitForFunction(() => document.getElementById('chain-account').textContent !== '…')
+const before = await popup.textContent('#chain-account')
+check('no account yet', before === 'none yet', before)
+await popup.click('#btn-faucet')
+await popup.waitForFunction(() => /^pq[a-z1-5]{8}$/.test(document.getElementById('chain-account').textContent))
+const account = await popup.textContent('#chain-account')
+check('faucet made an account for the key', true, account)
+
+// 3. connect and sign from the example dApp (WharfKit + the extension plugin)
+const page = await A.ctx.newPage()
+const run1 = exttest(A, page, `${BASE}/?r=1#exttest=${encodeURIComponent('hello from the extension')}`)
+const connect = await A.answer(true)
+check('connect window asks first', connect.title === 'Connect to this site?' && connect.body.includes(fingerprint))
+const sign1 = await A.answer(true).catch(async (e) => { console.log('page log:', await page.textContent('#log')); throw e })
+check('sign window shows the decoded action', sign1.title === 'Sign these actions?' && sign1.body.includes('pqecho :: hello') && sign1.body.includes('hello from the extension') && sign1.body.includes(`${account}@pq`))
+const log1 = await run1
+check('hello went through pqauth', log1.includes('EXTTEST OK') && log1.includes('1 hello(s)'), log1.split('\n')[1])
+
+// 4. reject
+const run2 = exttest(A, page, `${BASE}/?r=2#exttest=rejected`)
+const sign2 = await A.answer(false)
+const log2 = await run2
+check('rejecting stops the transaction', sign2.title === 'Sign these actions?' && log2.includes('EXTTEST FAIL') && log2.includes('Rejected in the wallet'))
+
+// 5. locked wallet: the approval window asks for the password
+await popup.click('#btn-lock')
+await popup.waitForSelector('#view-locked:not(.hidden)')
+const run3 = exttest(A, page, `${BASE}/?r=3#exttest=${encodeURIComponent('after unlock')}`)
+const c3 = await A.answer(true, PW)
+check('locked: connect window asks for the password', c3.pwShown)
+await A.answer(true)
+const log3 = await run3
+check('signed after unlocking', log3.includes('EXTTEST OK') && log3.includes('2 hello(s)'))
+
+// 6. a site that never connected
+const other = await A.ctx.newPage()
+await other.goto(`${OTHER}/?r=4`)
+await other.waitForFunction(() => document.getElementById('log')?.textContent === 'Ready')
+const info = await (await fetch(`${BASE}/v1/chain/get_info`)).json()
+const payload = (over = {}) => ({
+  chainId: info.chain_id, contract: 'pqauth', account, nonce: 0,
+  expiration: new Date(Date.now() + 120000).toISOString().slice(0, 19),
+  actions: [{ account: 'pqecho', name: 'hello', authorization: [{ actor: account, permission: 'pq' }], data: '00' }],
+  ...over,
+})
+const r6 = await callProvider(other, 'pq_signActions', [payload()])
+check('a site that never connected is refused', r6.error?.includes('Not connected'), r6.error)
+
+// 7. what the wallet must refuse before asking
+const r7a = await callProvider(page, 'pq_signActions', [payload({ contract: 'eosio' })])
+check('another contract is refused', r7a.error?.includes('signs only for pqauth'), r7a.error)
+const r7b = await callProvider(page, 'pq_signActions', [payload({ actions: [{ account: 'pqecho', name: 'hello', authorization: [{ actor: account, permission: 'active' }], data: '00' }] })])
+check('an @active action is refused', r7b.error?.includes('authorized by'), r7b.error)
+const r7c = callProvider(page, 'pq_signActions', [payload({ account: 'alice', actions: [{ account: 'pqecho', name: 'hello', authorization: [{ actor: 'alice', permission: 'pq' }], data: '0000000000855c3400' }] })])
+await A.answer(true)
+const r7cv = await r7c
+check("an account registered to another key is refused", r7cv.error?.includes("not registered with this wallet's key"), r7cv.error)
+
+// 8. restore the phrase in a fresh browser profile: same key
+const B = await launch()
+const pb = await popupOf(B)
+await pb.click('#btn-restore')
+await pb.fill('#restore-words', ' ' + words.toUpperCase() + ' ')
+await pb.fill('#rpw1', 'another-password')
+await pb.fill('#rpw2', 'another-password')
+await pb.click('#btn-restore-confirm')
+await pb.waitForSelector('#view-main:not(.hidden)')
+check('restore gives the same key', (await pb.textContent('#fingerprint')) === fingerprint)
+await pb.waitForFunction(() => document.getElementById('chain-account').textContent !== '…')
+check('and finds the same account', (await pb.textContent('#chain-account')) === account)
+
+for (const w of [A, B]) {
+  await w.ctx.close()
+  rmSync(w.dir, { recursive: true, force: true })
+}
+console.log(failed ? `${failed} failed` : 'all passed')
+process.exit(failed ? 1 : 0)

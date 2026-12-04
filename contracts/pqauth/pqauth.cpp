@@ -1,0 +1,134 @@
+// pqauth: post-quantum signatures for Alcor accounts without a chain change (route A, step 2).
+//
+// An account registers an ML-DSA public key here and gives a permission named `pq` to pqauth@eosio.code, linked to
+// the actions it wants to allow. Anyone (a relayer) can then submit `exec` with actions authorized by account@pq
+// and the account's ML-DSA signature over them; pqauth checks it and sends the actions inline. The relayer pays
+// CPU and NET; the account's own keys never sign.
+//
+// What is signed: a readable text, in the style of the Alcor Chain transaction text,
+//    "Alcor Chain post-quantum actions\nSign only in an app you trust\n" + hex(digest)
+// digest = sha256(pack(chain_id, contract, account, nonce, expiration, actions)).
+// Schemes:
+//    1  ML-DSA-44 (FIPS 204), empty context, over the text itself (a browser key, e.g. @noble/post-quantum)
+//    2  ML-DSA-87 as the QRL Web3 Wallet's personal_sign: context "ZOND", over
+//       keccak256("\x19QRL Signed Message:\n" + decimal length + text)
+#include <eosio/action.hpp>
+#include <eosio/crypto.hpp>
+#include <eosio/eosio.hpp>
+#include <eosio/singleton.hpp>
+#include <eosio/system.hpp>
+
+#include <string>
+#include <tuple>
+#include <vector>
+
+extern "C" {
+int PQCP_MLDSA_NATIVE_MLDSA44_verify(const uint8_t* sig, const uint8_t* m, size_t mlen, const uint8_t* ctx,
+                                     size_t ctxlen, const uint8_t* pk);
+int PQCP_MLDSA_NATIVE_MLDSA87_verify(const uint8_t* sig, const uint8_t* m, size_t mlen, const uint8_t* ctx,
+                                     size_t ctxlen, const uint8_t* pk);
+void pq_keccak256(const uint8_t* in, size_t len, uint8_t out[32]);
+}
+
+using namespace eosio;
+using bytes = std::vector<char>;
+
+static const uint8_t* u8(const void* p) { return reinterpret_cast<const uint8_t*>(p); }
+
+class [[eosio::contract("pqauth")]] pqauth : public contract {
+ public:
+   using contract::contract;
+
+   static constexpr uint8_t MLDSA44 = 1;
+   static constexpr uint8_t QRL_MLDSA87 = 2;
+   static constexpr uint32_t MAX_LIFETIME = 3600;   // seconds, as the chain's max_transaction_lifetime
+   static constexpr size_t MAX_ACTIONS = 8;
+
+   struct [[eosio::table]] config {
+      checksum256 chain_id;
+   };
+   using config_t = singleton<"config"_n, config>;
+
+   struct [[eosio::table]] pqkey {
+      name     account;
+      uint8_t  scheme;
+      bytes    pubkey;
+      uint64_t nonce;   // next nonce to sign; never reset, so old signatures stay dead after a key change
+      checksum256 keyhash;   // sha256(pubkey): wallets find their account by key (secondary index bykey)
+      uint64_t primary_key() const { return account.value; }
+      checksum256 by_key() const { return keyhash; }
+   };
+   using keys_t = multi_index<"keys"_n, pqkey,
+                              indexed_by<"bykey"_n, const_mem_fun<pqkey, checksum256, &pqkey::by_key>>>;
+
+   // Set once by the contract account: signatures name the chain, so they cannot be replayed on another chain.
+   [[eosio::action]] void init(const checksum256& chain_id) {
+      require_auth(get_self());
+      config_t(get_self(), get_self().value).set(config{chain_id}, get_self());
+   }
+
+   // Register or replace the account's key. The account pays the RAM (about 1.5 KB / 2.8 KB).
+   // An exec-ed action authorized by account@pq also satisfies require_auth, so the key can be rotated post-quantum.
+   [[eosio::action]] void regkey(name account, uint8_t scheme, const bytes& pubkey) {
+      require_auth(account);
+      check((scheme == MLDSA44 && pubkey.size() == 1312) || (scheme == QRL_MLDSA87 && pubkey.size() == 2592),
+            "unknown scheme or wrong public key size");
+      keys_t keys(get_self(), get_self().value);
+      const checksum256 h = sha256(pubkey.data(), pubkey.size());
+      auto byk = keys.get_index<"bykey"_n>();
+      auto other = byk.find(h);
+      check(other == byk.end() || other->account == account, "this key is already registered to another account");
+      auto it = keys.find(account.value);
+      if (it == keys.end())
+         keys.emplace(account, [&](auto& k) { k.account = account; k.scheme = scheme; k.pubkey = pubkey; k.nonce = 0; k.keyhash = h; });
+      else
+         keys.modify(it, account, [&](auto& k) { k.scheme = scheme; k.pubkey = pubkey; k.keyhash = h; });
+   }
+
+   [[eosio::action]] void delkey(name account) {
+      require_auth(account);
+      keys_t keys(get_self(), get_self().value);
+      keys.erase(keys.require_find(account.value, "no post-quantum key for this account"));
+   }
+
+   [[eosio::action]] void exec(name account, uint64_t nonce, time_point_sec expiration, const std::vector<action>& actions,
+                               const bytes& sig) {
+      keys_t keys(get_self(), get_self().value);
+      const auto& k = keys.get(account.value, "no post-quantum key for this account");
+      check(nonce == k.nonce, "wrong nonce");
+      const uint32_t now = current_time_point().sec_since_epoch();
+      check(expiration.utc_seconds > now, "signature expired");
+      check(expiration.utc_seconds <= now + MAX_LIFETIME, "expiration too far in the future");
+      check(!actions.empty() && actions.size() <= MAX_ACTIONS, "1 to 8 actions");
+      for (const auto& a : actions)
+         check(a.authorization.size() == 1 && a.authorization[0].actor == account &&
+                  a.authorization[0].permission == "pq"_n,
+               "every action must be authorized by account@pq only");
+
+      config_t cfg(get_self(), get_self().value);
+      check(cfg.exists(), "contract not initialised");
+      const auto packed = pack(std::make_tuple(cfg.get().chain_id, get_self(), account, nonce, expiration, actions));
+      const auto digest = sha256(packed.data(), packed.size()).extract_as_byte_array();
+
+      static const char hexd[] = "0123456789abcdef";
+      std::string text = "Alcor Chain post-quantum actions\nSign only in an app you trust\n";
+      for (uint8_t b : digest) { text += hexd[b >> 4]; text += hexd[b & 15]; }
+
+      int r = -1;
+      if (k.scheme == MLDSA44) {
+         check(sig.size() == 2420, "ML-DSA-44 signature must be 2420 bytes");
+         r = PQCP_MLDSA_NATIVE_MLDSA44_verify(u8(sig.data()), u8(text.data()), text.size(), nullptr, 0, u8(k.pubkey.data()));
+      } else if (k.scheme == QRL_MLDSA87) {
+         check(sig.size() == 4627, "ML-DSA-87 signature must be 4627 bytes");
+         std::string m = "\x19QRL Signed Message:\n" + std::to_string(text.size()) + text;
+         uint8_t h[32];
+         pq_keccak256(u8(m.data()), m.size(), h);
+         static const uint8_t ctx[4] = {'Z', 'O', 'N', 'D'};
+         r = PQCP_MLDSA_NATIVE_MLDSA87_verify(u8(sig.data()), h, sizeof h, ctx, sizeof ctx, u8(k.pubkey.data()));
+      }
+      check(r == 0, "post-quantum signature check failed");
+
+      keys.modify(k, same_payer, [&](auto& row) { row.nonce++; });
+      for (const auto& a : actions) a.send();
+   }
+};

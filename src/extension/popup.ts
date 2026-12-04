@@ -1,0 +1,159 @@
+// Popup: create or restore the wallet, unlock, see the key and its account, make a test account, manage sites.
+import { ext, type Network, type WalletAccount } from './shared.js'
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
+const views = ['view-new', 'view-create', 'view-restore', 'view-locked', 'view-main']
+function show(view: string) {
+  for (const v of views) $(v).classList.toggle('hidden', v !== view)
+  $('error').textContent = ''
+}
+function fail(e: unknown) {
+  $('error').textContent = String((e as Error)?.message ?? e)
+}
+
+function call<T>(msg: Record<string, unknown>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    ext.runtime.sendMessage(msg, (answer: { result?: T; error?: string } | undefined) => {
+      const le = ext.runtime.lastError
+      if (le) reject(new Error(le.message))
+      else if (!answer) reject(new Error('The wallet did not answer'))
+      else if (answer.error) reject(new Error(answer.error))
+      else resolve(answer.result as T)
+    })
+  })
+}
+
+interface State {
+  hasVault: boolean
+  unlocked: boolean
+  account?: WalletAccount
+  connected: string[]
+  networks: Network[]
+}
+let state: State
+
+async function refresh() {
+  state = await call<State>({ kind: 'state' })
+  if (!state.hasVault) return show('view-new')
+  if (!state.unlocked) return show('view-locked')
+  show('view-main')
+  $('fingerprint').textContent = state.account!.fingerprint
+  const sel = $<HTMLSelectElement>('network')
+  if (!sel.options.length) for (const n of state.networks) sel.add(new Option(n.name, n.id))
+  const ul = $('sites')
+  ul.replaceChildren()
+  if (!state.connected.length) {
+    const li = document.createElement('li')
+    li.className = 'muted'
+    li.textContent = 'none'
+    ul.append(li)
+  }
+  for (const origin of state.connected) {
+    const li = document.createElement('li')
+    const span = document.createElement('span')
+    span.className = 'mono'
+    span.textContent = origin
+    const b = document.createElement('button')
+    b.className = 'alt'
+    b.textContent = 'Disconnect'
+    b.onclick = () => call({ kind: 'disconnect', origin }).then(refresh, fail)
+    li.append(span, b)
+    ul.append(li)
+  }
+  await showChainAccount()
+}
+
+async function showChainAccount() {
+  $('chain-account').textContent = '…'
+  try {
+    const r = await call<{ account: string | null }>({ kind: 'chainAccount', network: $<HTMLSelectElement>('network').value })
+    $('chain-account').textContent = r.account ?? 'none yet'
+    $<HTMLButtonElement>('btn-faucet').disabled = !!r.account
+  } catch (e) {
+    $('chain-account').textContent = `unreachable (${(e as Error).message})`
+  }
+}
+
+function checkPasswords(a: string, b: string) {
+  if (a.length < 8) throw new Error('Use a password of at least 8 characters')
+  if (a !== b) throw new Error('The passwords differ')
+}
+
+$('btn-create').onclick = async () => {
+  try {
+    const { mnemonic } = await call<{ mnemonic: string }>({ kind: 'newMnemonic' })
+    const box = $('mnemonic')
+    box.replaceChildren(
+      ...mnemonic.split(' ').map((w, i) => {
+        const s = document.createElement('span')
+        s.dataset.n = String(i + 1)
+        s.textContent = w
+        return s
+      })
+    )
+    box.dataset.mnemonic = mnemonic
+    show('view-create')
+  } catch (e) {
+    fail(e)
+  }
+}
+$('btn-create-confirm').onclick = async () => {
+  try {
+    if (!$<HTMLInputElement>('saved').checked) throw new Error('Confirm that you have written the phrase down')
+    const pw = $<HTMLInputElement>('pw1').value
+    checkPasswords(pw, $<HTMLInputElement>('pw2').value)
+    await call({ kind: 'create', mnemonic: $('mnemonic').dataset.mnemonic, password: pw })
+    $('mnemonic').replaceChildren()
+    delete $('mnemonic').dataset.mnemonic
+    await refresh()
+  } catch (e) {
+    fail(e)
+  }
+}
+$('btn-restore').onclick = () => show('view-restore')
+$('btn-create-back').onclick = $('btn-restore-back').onclick = () => show('view-new')
+$('btn-restore-confirm').onclick = async () => {
+  try {
+    const pw = $<HTMLInputElement>('rpw1').value
+    checkPasswords(pw, $<HTMLInputElement>('rpw2').value)
+    await call({ kind: 'create', mnemonic: $<HTMLTextAreaElement>('restore-words').value, password: pw })
+    $<HTMLTextAreaElement>('restore-words').value = ''
+    await refresh()
+  } catch (e) {
+    fail(e)
+  }
+}
+$('btn-unlock').onclick = async () => {
+  try {
+    await call({ kind: 'unlock', password: $<HTMLInputElement>('unlock-pw').value })
+    $<HTMLInputElement>('unlock-pw').value = ''
+    await refresh()
+  } catch (e) {
+    fail(e)
+  }
+}
+$('unlock-pw').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') $('btn-unlock').click()
+})
+$('btn-lock').onclick = () => call({ kind: 'lock' }).then(refresh, fail)
+$('btn-copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(state.account!.publicKey)
+    $('copied').textContent = 'copied'
+  } catch (e) {
+    fail(e)
+  }
+}
+$('network').onchange = () => showChainAccount()
+$('btn-faucet').onclick = async () => {
+  try {
+    $<HTMLButtonElement>('btn-faucet').disabled = true
+    const r = await call<{ account: string }>({ kind: 'faucet', network: $<HTMLSelectElement>('network').value })
+    $('chain-account').textContent = r.account
+  } catch (e) {
+    $<HTMLButtonElement>('btn-faucet').disabled = false
+    fail(e)
+  }
+}
+
+refresh().catch(fail)

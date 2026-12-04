@@ -1,0 +1,78 @@
+// Shared by the extension's background worker, content script, page script and pages.
+
+/** EIP-6963 identity of the wallet; dApps (the WharfKit plugin) find it by rdns. */
+export const WALLET_INFO = {
+  name: 'Antelope PQ Wallet',
+  rdns: 'io.github.boni1000.antelope-pq-wallet',
+  icon:
+    'data:image/svg+xml;base64,' +
+    btoa(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1f3f8f"/>' +
+        '<circle cx="24" cy="32" r="11" fill="none" stroke="#fff" stroke-width="6"/><path d="M35 32h20M47 32v9M53 32v6" stroke="#fff" stroke-width="6" stroke-linecap="round"/></svg>'
+    ),
+}
+
+/** Messages between the page script and the content script travel by window.postMessage with these tags. */
+export const FROM_PAGE = 'antelope-pq-wallet:page'
+export const FROM_CONTENT = 'antelope-pq-wallet:content'
+
+export interface Network {
+  id: string
+  name: string
+  /** Chain API (nodeos) base URL. */
+  api: string
+  /** Relayer base URL (POST /cosign). Not used by the wallet itself, shown for reference. */
+  relayer: string
+  /** Faucet base URL (POST /enroll), if this network has one. */
+  faucet?: string
+  /** pqauth contract and the permission it is given. */
+  contract: string
+  permission: string
+}
+
+/** Built-in networks. The dev chain is reached through one local port (example/serve.mjs). */
+export const NETWORKS: Network[] = [
+  {
+    id: 'dev',
+    name: 'Dev chain (localhost:28952)',
+    api: 'http://localhost:28952',
+    relayer: 'http://localhost:28952/relay',
+    faucet: 'http://localhost:28952/faucet',
+    contract: 'pqauth',
+    permission: 'pq',
+  },
+]
+
+/** Methods a page may call: provider.request({ method, params }). */
+export type RpcMethod = 'pq_requestAccounts' | 'pq_accounts' | 'pq_signActions'
+
+export interface WalletAccount {
+  /** Hex of the ML-DSA-44 public key (1,312 bytes). */
+  publicKey: string
+  scheme: 1
+  fingerprint: string
+}
+
+/** What the approval window is asked to show. */
+export interface ApprovalView {
+  id: string
+  kind: 'connect' | 'sign'
+  origin: string
+  locked: boolean
+  fingerprint?: string
+  network?: string
+  account?: string
+  nonce?: number
+  expiration?: string
+  actions?: { contract: string; action: string; authorization: string; decoded?: unknown; raw?: string; error?: string }[]
+  text?: string
+}
+
+export const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
+export const unhex = (s: string) => {
+  if (!/^([0-9a-fA-F]{2})*$/.test(s)) throw new Error('not hex')
+  return Uint8Array.from(s.match(/../g) ?? [], (h) => parseInt(h, 16))
+}
+
+/** chrome.* in Chrome and Edge, browser.* in Firefox and Safari: the APIs used here are the same. */
+export const ext: typeof chrome = (globalThis as unknown as { browser?: typeof chrome }).browser ?? chrome

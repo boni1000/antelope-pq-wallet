@@ -1,0 +1,64 @@
+# Antelope PQ Wallet
+
+A browser extension wallet with **post-quantum keys (ML-DSA-44, FIPS 204)** for Antelope chains.
+
+> **Status: testnet only, not reviewed.** Do not use it for anything of value. The extension, the `pqauth` contract and the relayer have had no independent security review. See [SECURITY.md](SECURITY.md).
+
+## Why
+
+Every Antelope key type today (K1, R1, WebAuthn, ed25519) is broken by a large quantum computer running Shor's algorithm. Chains can add a post-quantum key type later, but accounts and wallets can start now. This project uses the `pqauth` contract to give an ordinary account a post-quantum key **without any chain change**:
+
+- The account registers an ML-DSA public key in `pqauth`. It also gives a permission named `pq` to `pqauth@eosio.code`, linked only to the actions it allows.
+- The wallet signs the actions with ML-DSA. A relayer wraps them in `pqauth::exec` and pays the CPU and NET.
+- `pqauth` checks the signature, the nonce and the expiry, then runs the actions as `account@pq`.
+
+When a chain adds ML-DSA as a native key type, the same keys can sign transactions directly; the wallet is built to switch.
+
+## What is in the repository
+
+| Folder | What |
+|---|---|
+| `src/core` | Recovery phrase → keys, the password-encrypted vault, the text `pqauth` checks |
+| `src/extension` | The extension: background worker (holds the unlocked key), page provider (EIP-6963), popup, approval window |
+| `src/plugin` | WharfKit Session Kit wallet plugins: this extension, a key kept in the page, the QRL Web3 Wallet |
+| `contracts/pqauth` | The `pqauth` contract (ML-DSA-44 and ML-DSA-87 verification in WebAssembly) and `pqecho`, a test target |
+| `tools` | Relayer and dev-chain faucet |
+| `example` | A dApp page with WharfKit, and a small server that puts chain API, relayer and faucet on one origin |
+| `test` | Core test (Node) and end-to-end test (Playwright, extension loaded in Chromium) |
+
+## How the wallet works
+
+- **Keys.** A 24-word BIP-39 recovery phrase is turned into account keys: account *i* gets an ML-DSA-44 key from the 32-byte seed HKDF-SHA256(BIP-39 seed, "antelope-pq-wallet", "ml-dsa-44/*i*"). The phrase alone restores every account.
+- **At rest.** The phrase is encrypted with your password: scrypt (N = 2¹⁵, r = 8, p = 1) gives an AES-256-GCM key. Only the sealed vault is written to storage.
+- **Unlocked.** The unlocked seed lives only in the background worker's memory (`storage.session`, never written to disk). It locks after 15 idle minutes.
+- **Signing.** A page sends the whole payload: chain, account, nonce, expiry and actions. The wallet then:
+  1. checks the payload's shape, that the chain is known, that the contract is that network's `pqauth`, and that every action is authorized only as `account@pq`;
+  2. decodes the actions with ABIs it fetches itself and shows them in its own window;
+  3. after you approve, checks that the account's registered key is this wallet's key, builds the signed text itself and signs it.
+
+  A page never supplies the text that is signed.
+
+## Build and try
+
+```bash
+npm install
+npm run build          # dist/extension: load it unpacked in Chrome, Edge or Brave (Developer mode)
+npm run test:core      # Node, no chain needed
+```
+
+The end-to-end test and the example need a dev chain with `pqauth`, `pqecho`, the relayer and the faucet. The repository has their code (`contracts/`, `tools/`). Point `example/serve.mjs` at them (`CHAIN`, `RELAY`, `FAUCET`), then:
+
+```bash
+node example/serve.mjs   # http://localhost:28952
+npm run test:e2e         # Playwright opens Chromium with the extension
+```
+
+## Browsers
+
+- Chrome, Edge and Brave (Manifest V3).
+- Safari (macOS and iOS) through Apple's `safari-web-extension-converter`; the code uses only standard extension APIs for that reason.
+- Firefox is planned.
+
+## License
+
+MIT, see [LICENSE](LICENSE). ML-DSA verification in the contract uses [mldsa-native](https://github.com/pq-code-package/mldsa-native) (Apache-2.0 OR ISC OR MIT); in JavaScript, [@noble/post-quantum](https://github.com/paulmillr/noble-post-quantum) (MIT).

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Antelope PQ Wallet</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="popup">
+<main>
+  <div class="row" style="justify-content:space-between">
+    <h1>Antelope PQ Wallet</h1>
+    <span class="muted">testnet only</span>
+  </div>
+
+  <section id="view-new" class="card hidden">
+    <p>Post-quantum (ML-DSA-44) keys for Antelope accounts, used through the <span class="mono">pqauth</span> contract.</p>
+    <div class="row"><button id="btn-create">Create a wallet</button><button id="btn-restore" class="alt">Restore from phrase</button></div>
+  </section>
+
+  <section id="view-create" class="card hidden">
+    <h2>Your recovery phrase</h2>
+    <div class="warn">Write these 24 words down, in order, and keep them offline. They are the only way to restore your keys.</div>
+    <div id="mnemonic" class="words"></div>
+    <label class="check"><input type="checkbox" id="saved"> I have written the phrase down</label>
+    <label>Password (at least 8 characters)<input type="password" id="pw1" autocomplete="new-password"></label>
+    <label>Repeat the password<input type="password" id="pw2" autocomplete="new-password"></label>
+    <div class="row"><button id="btn-create-confirm">Create</button><button id="btn-create-back" class="alt">Back</button></div>
+  </section>
+
+  <section id="view-restore" class="card hidden">
+    <h2>Restore from a recovery phrase</h2>
+    <label>24 words<textarea id="restore-words" autocomplete="off" spellcheck="false"></textarea></label>
+    <label>New password (at least 8 characters)<input type="password" id="rpw1" autocomplete="new-password"></label>
+    <label>Repeat the password<input type="password" id="rpw2" autocomplete="new-password"></label>
+    <div class="row"><button id="btn-restore-confirm">Restore</button><button id="btn-restore-back" class="alt">Back</button></div>
+  </section>
+
+  <section id="view-locked" class="card hidden">
+    <h2>Unlock</h2>
+    <label>Password<input type="password" id="unlock-pw" autocomplete="current-password"></label>
+    <div class="row"><button id="btn-unlock">Unlock</button></div>
+  </section>
+
+  <section id="view-main" class="hidden" style="display:grid;gap:12px">
+    <div class="card">
+      <h2>Key</h2>
+      <p>ML-DSA-44 · <span id="fingerprint" class="mono"></span></p>
+      <div class="row"><button id="btn-copy" class="alt">Copy public key</button><span id="copied" class="muted"></span></div>
+    </div>
+    <div class="card">
+      <h2>Account</h2>
+      <label>Network<select id="network"></select></label>
+      <p>On chain: <span id="chain-account" class="mono">…</span></p>
+      <div class="row"><button id="btn-faucet" class="alt">Create a test account</button></div>
+      <p class="muted">A test account has no classical key: only this wallet's ML-DSA key can act for it.</p>
+    </div>
+    <div class="card">
+      <h2>Connected sites</h2>
+      <ul id="sites" class="sites"></ul>
+    </div>
+    <div class="row"><button id="btn-lock" class="danger">Lock</button></div>
+  </section>
+
+  <p id="error" class="error" role="alert"></p>
+</main>
+<script src="popup.js"></script>
+</body>
+</html>

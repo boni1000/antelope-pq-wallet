@@ -1,0 +1,299 @@
+// Background worker: the only place the unlocked key exists. Pages reach it through the content script; the
+// popup and the approval window talk to it directly. It signs only after the user approves in its own window,
+// and it builds the signed text itself from the payload (never from text a page supplies).
+import { ABI, APIClient, Checksum256, FetchProvider, Serializer } from '@wharfkit/antelope'
+import { sha256 } from '@noble/hashes/sha2.js'
+
+import {
+  accountKeys,
+  checkPayload,
+  isValidMnemonic,
+  keyFingerprint,
+  newMnemonic,
+  normalizeMnemonic,
+  openVault,
+  payloadSigningText,
+  sealVault,
+  seedFromMnemonic,
+  signText,
+  type PqPayload,
+  type SealedVault,
+} from '../core/index.js'
+import { NETWORKS, ext, hex, type ApprovalView, type Network, type WalletAccount } from './shared.js'
+
+const AUTO_LOCK_MS = 15 * 60 * 1000
+
+// ---------- unlocked state: memory only (storage.session is never written to disk) ----------
+interface Unlocked {
+  seed: string // BIP-39 seed, hex
+  account: number
+  at: number
+}
+let mem: Unlocked | null = null
+
+async function getUnlocked(): Promise<Unlocked | null> {
+  let s = mem
+  if (!s && ext.storage.session) s = ((await ext.storage.session.get('unlocked')).unlocked as Unlocked) ?? null
+  if (s && Date.now() - s.at > AUTO_LOCK_MS) {
+    await lock()
+    return null
+  }
+  if (s) {
+    s.at = Date.now()
+    await setUnlocked(s)
+  }
+  return s
+}
+async function setUnlocked(s: Unlocked) {
+  mem = s
+  if (ext.storage.session) await ext.storage.session.set({ unlocked: s })
+}
+async function lock() {
+  mem = null
+  if (ext.storage.session) await ext.storage.session.remove('unlocked')
+}
+
+function keysOf(s: Unlocked) {
+  const seed = Uint8Array.from(s.seed.match(/../g)!, (h) => parseInt(h, 16))
+  return accountKeys(seed, s.account)
+}
+function walletAccount(s: Unlocked): WalletAccount {
+  const { publicKey } = keysOf(s)
+  return { publicKey: hex(publicKey), scheme: 1, fingerprint: keyFingerprint(publicKey) }
+}
+
+async function getVault(): Promise<SealedVault | undefined> {
+  return (await ext.storage.local.get('vault')).vault as SealedVault | undefined
+}
+async function connected(): Promise<Record<string, true>> {
+  return ((await ext.storage.local.get('connected')).connected as Record<string, true>) ?? {}
+}
+
+async function unlock(password: string) {
+  const v = await getVault()
+  if (!v) throw new Error('No wallet yet')
+  const c = await openVault(v, password)
+  await setUnlocked({ seed: hex(seedFromMnemonic(c.mnemonic)), account: c.accounts[0] ?? 0, at: Date.now() })
+}
+
+// ---------- networks ----------
+const chainIds = new Map<string, string>() // network id -> chain id
+const clients = new Map<string, APIClient>()
+// A service worker has no window: hand WharfKit the worker's own fetch
+const client = (n: Network) =>
+  clients.get(n.id) ?? clients.set(n.id, new APIClient({ provider: new FetchProvider(n.api, { fetch: globalThis.fetch.bind(globalThis) }) })).get(n.id)!
+
+async function networkForChain(chainId: string): Promise<Network> {
+  for (const n of NETWORKS) {
+    if (!chainIds.has(n.id)) {
+      try {
+        chainIds.set(n.id, String((await client(n).v1.chain.get_info()).chain_id))
+      } catch {
+        continue
+      }
+    }
+    if (chainIds.get(n.id) === chainId) return n
+  }
+  throw new Error('This wallet does not know that chain')
+}
+
+const abiCache = new Map<string, ABI>()
+async function abiOf(n: Network, account: string): Promise<ABI> {
+  const key = `${n.id}:${account}`
+  if (!abiCache.has(key)) {
+    const { abi } = await client(n).v1.chain.get_abi(account)
+    if (!abi) throw new Error(`${account} has no ABI`)
+    abiCache.set(key, ABI.from(abi))
+  }
+  return abiCache.get(key)!
+}
+
+interface KeyRow { account: string; scheme: number; pubkey: string; nonce: number | string }
+async function keyRow(n: Network, account: string): Promise<KeyRow | undefined> {
+  const r = await client(n).v1.chain.get_table_rows({ code: n.contract, scope: n.contract, table: 'keys', lower_bound: account as never, upper_bound: account as never, limit: 1 })
+  return r.rows[0] as KeyRow | undefined
+}
+async function accountForKey(n: Network, publicKey: string): Promise<string | undefined> {
+  const h = Checksum256.from(sha256(Uint8Array.from(publicKey.match(/../g)!, (x) => parseInt(x, 16))))
+  const r = await client(n).v1.chain.get_table_rows({
+    code: n.contract, scope: n.contract, table: 'keys', index_position: 'secondary', key_type: 'sha256', lower_bound: h, upper_bound: h, limit: 1,
+  })
+  const row = r.rows[0] as KeyRow | undefined
+  return row && row.pubkey.toLowerCase() === publicKey ? String(row.account) : undefined
+}
+
+// ---------- approval windows ----------
+interface Pending {
+  view: ApprovalView
+  resolve: () => void
+  reject: (e: Error) => void
+  windowId?: number
+  tabId?: number
+}
+const pending = new Map<string, Pending>()
+
+function askUser(view: ApprovalView): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const p: Pending = { view, resolve, reject }
+    pending.set(view.id, p)
+    const url = ext.runtime.getURL(`approve.html#${view.id}`)
+    ext.windows
+      .create({ url, type: 'popup', width: 440, height: 680 })
+      .then((w) => (p.windowId = w?.id))
+      .catch(() => ext.tabs.create({ url }).then((t) => (p.tabId = t.id))) // no popup windows (Safari on iOS)
+  })
+}
+function settle(id: string, approve: boolean) {
+  const p = pending.get(id)
+  if (!p) return
+  pending.delete(id)
+  if (approve) p.resolve()
+  else p.reject(new Error('Rejected in the wallet'))
+  if (p.windowId !== undefined) ext.windows.remove(p.windowId).catch(() => undefined)
+  else if (p.tabId !== undefined) ext.tabs.remove(p.tabId).catch(() => undefined)
+}
+ext.windows?.onRemoved.addListener((wid) => {
+  for (const [id, p] of pending) if (p.windowId === wid) settle(id, false)
+})
+ext.tabs?.onRemoved.addListener((tid) => {
+  for (const [id, p] of pending) if (p.tabId === tid) settle(id, false)
+})
+
+// ---------- page requests ----------
+async function rpc(origin: string, method: string, params: unknown[]): Promise<unknown> {
+  if (!/^https?:\/\//.test(origin)) throw new Error('Only web pages can ask')
+  const conn = await connected()
+  if (method === 'pq_accounts') {
+    const s = await getUnlocked()
+    return conn[origin] && s ? [walletAccount(s)] : []
+  }
+  if (method === 'pq_requestAccounts') {
+    let s = await getUnlocked()
+    if (!conn[origin] || !s) {
+      const v = await getVault()
+      if (!v) throw new Error('Create a wallet in the extension first')
+      await askUser({ id: crypto.randomUUID(), kind: 'connect', origin, locked: !s, fingerprint: s ? walletAccount(s).fingerprint : undefined })
+      await ext.storage.local.set({ connected: { ...(await connected()), [origin]: true } })
+      s = await getUnlocked()
+      if (!s) throw new Error('The wallet is locked')
+    }
+    return [walletAccount(s)]
+  }
+  if (method === 'pq_signActions') {
+    if (!conn[origin]) throw new Error('Not connected: call pq_requestAccounts first')
+    const payload = params[0] as PqPayload
+    checkPayload(payload)
+    const n = await networkForChain(payload.chainId)
+    if (payload.contract !== n.contract) throw new Error(`This wallet signs only for ${n.contract} on ${n.name}`)
+    for (const a of payload.actions) {
+      if (a.authorization.length !== 1 || a.authorization[0].actor !== payload.account || a.authorization[0].permission !== n.permission) {
+        throw new Error(`Every action must be authorized by ${payload.account}@${n.permission} only`)
+      }
+    }
+    const actions = await Promise.all(
+      payload.actions.map(async (a) => {
+        const base = { contract: a.account, action: a.name, authorization: `${a.authorization[0].actor}@${a.authorization[0].permission}` }
+        try {
+          const abi = await abiOf(n, a.account)
+          const type = abi.actions.find((x) => String(x.name) === a.name)?.type
+          if (!type) throw new Error('action not in the ABI')
+          return { ...base, decoded: Serializer.objectify(Serializer.decode({ data: a.data, type, abi })) }
+        } catch (e) {
+          return { ...base, raw: a.data, error: `Could not decode: ${(e as Error).message}` }
+        }
+      })
+    )
+    const text = payloadSigningText(payload)
+    const s0 = await getUnlocked()
+    await askUser({
+      id: crypto.randomUUID(), kind: 'sign', origin, locked: !s0, network: n.name, account: `${payload.account}@${n.permission}`,
+      nonce: payload.nonce, expiration: payload.expiration, actions, text,
+    })
+    const s = await getUnlocked()
+    if (!s) throw new Error('The wallet is locked')
+    const keys = keysOf(s)
+    const row = await keyRow(n, payload.account)
+    if (!row || row.scheme !== 1 || row.pubkey.toLowerCase() !== hex(keys.publicKey)) {
+      throw new Error(`${payload.account} is not registered with this wallet's key on ${n.name}`)
+    }
+    return { signature: hex(signText(keys, text)), publicKey: hex(keys.publicKey) }
+  }
+  throw new Error(`Unknown method ${method}`)
+}
+
+// ---------- popup and approval window ----------
+async function control(msg: Record<string, unknown>): Promise<unknown> {
+  switch (msg.kind) {
+    case 'state': {
+      const s = await getUnlocked()
+      return { hasVault: !!(await getVault()), unlocked: !!s, account: s ? walletAccount(s) : undefined, connected: Object.keys(await connected()), networks: NETWORKS }
+    }
+    case 'newMnemonic':
+      return { mnemonic: newMnemonic() }
+    case 'create': {
+      const mnemonic = normalizeMnemonic(String(msg.mnemonic))
+      if (!isValidMnemonic(mnemonic)) throw new Error('Not a valid 24-word recovery phrase')
+      if (await getVault()) throw new Error('A wallet already exists')
+      await ext.storage.local.set({ vault: await sealVault({ mnemonic, accounts: [0] }, String(msg.password)) })
+      await unlock(String(msg.password))
+      return {}
+    }
+    case 'unlock':
+      await unlock(String(msg.password))
+      return {}
+    case 'lock':
+      await lock()
+      return {}
+    case 'disconnect': {
+      const c = await connected()
+      delete c[String(msg.origin)]
+      await ext.storage.local.set({ connected: c })
+      return {}
+    }
+    case 'chainAccount': {
+      const s = await getUnlocked()
+      if (!s) throw new Error('Locked')
+      const n = NETWORKS.find((x) => x.id === msg.network) ?? NETWORKS[0]
+      return { account: (await accountForKey(n, walletAccount(s).publicKey)) ?? null, network: n.name }
+    }
+    case 'faucet': {
+      const s = await getUnlocked()
+      if (!s) throw new Error('Locked')
+      const n = NETWORKS.find((x) => x.id === msg.network) ?? NETWORKS[0]
+      if (!n.faucet) throw new Error(`${n.name} has no faucet`)
+      const r = await fetch(`${n.faucet}/enroll`, { method: 'POST', body: JSON.stringify({ scheme: 1, pubkey: walletAccount(s).publicKey }) })
+      const j = (await r.json()) as { account?: string; error?: string }
+      if (!j.account) throw new Error(j.error ?? `faucet answered ${r.status}`)
+      return { account: j.account }
+    }
+    case 'getApproval': {
+      const p = pending.get(String(msg.id))
+      if (!p) throw new Error('This request is no longer waiting')
+      return { ...p.view, locked: !(await getUnlocked()) }
+    }
+    case 'resolveApproval': {
+      if (msg.approve && msg.password) await unlock(String(msg.password))
+      if (msg.approve && !(await getUnlocked())) throw new Error('Unlock first')
+      settle(String(msg.id), !!msg.approve)
+      return {}
+    }
+    case 'ping':
+      return {}
+  }
+  throw new Error('Unknown request')
+}
+
+ext.runtime.onMessage.addListener((msg: Record<string, unknown>, sender, sendResponse) => {
+  const fromExtension = !!sender.url && sender.url.startsWith(ext.runtime.getURL(''))
+  const job =
+    msg?.kind === 'rpc' && !fromExtension && sender.url
+      ? rpc(new URL(sender.url).origin, String(msg.method), Array.isArray(msg.params) ? msg.params : [])
+      : fromExtension
+        ? control(msg)
+        : Promise.reject(new Error('Not allowed'))
+  job.then(
+    (result) => sendResponse({ result }),
+    (e) => sendResponse({ error: String((e as Error)?.message ?? e) })
+  )
+  return true // answer asynchronously
+})
