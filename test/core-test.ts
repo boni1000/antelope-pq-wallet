@@ -1,9 +1,11 @@
 // Core checks without a browser or a chain: recovery phrase -> keys, vault, signing text, payload checks.
 import {
+  accountHybridKey,
   accountKeys,
   accountSeed,
   checkPayload,
   digestOfScheme,
+  hybridKeyFromSeed,
   keysFromSeed,
   levelOfPublicKey,
   schemeOfLevel,
@@ -14,7 +16,9 @@ import {
   payloadSigningText,
   sealVault,
   seedFromMnemonic,
+  signHybrid,
   signText,
+  verifyHybrid,
   verifyText,
   PQ_SIGNING_PREFIX,
   type PqPayload,
@@ -92,6 +96,15 @@ const sig44 = signText(old0, text44)
 check('ML-DSA-44 signature (2,420 bytes) verifies with its key', sig44.length === 2420 && verifyText(old0.publicKey, text44, sig44))
 check('a signature of one level does not pass as the other', !verifyText(old0.publicKey, text44, signText(k0, text44)) && !verifyText(k0.publicKey, text44, sig44))
 check('signing is hedged (two signatures differ)', keyFingerprint(signText(k0, text)) !== keyFingerprint(sig))
+
+// optional K1 hybrid
+const h0 = accountHybridKey(seed, 0)
+check('hybrid K1 key: same phrase gives the same key', String(h0.toPublic()) === String(accountHybridKey(seedFromMnemonic(m), 0).toPublic()) && String(h0.toPublic()).startsWith('PUB_K1_'), String(h0.toPublic()).slice(0, 20))
+check('hybrid K1 key: account 1 has another key', String(h0.toPublic()) !== String(accountHybridKey(seed, 1).toPublic()))
+check('hybrid K1 key of a browser seed differs from its account keys', String(hybridKeyFromSeed(new Uint8Array(32)).toPublic()) !== String(hybridKeyFromSeed(new Uint8Array(32).fill(1)).toPublic()))
+const hs = signHybrid(h0, text)
+check('hybrid K1 signature verifies over the same text', verifyHybrid(hs, text, h0.toPublic()))
+check('hybrid K1 signature does not verify on another text or key', !verifyHybrid(hs, text44, h0.toPublic()) && !verifyHybrid(hs, text, accountHybridKey(seed, 1).toPublic()))
 
 // payload checks
 check('bad chain id refused', await throws(() => checkPayload({ ...payload, chainId: 'xyz' }), 'bad chain id'))

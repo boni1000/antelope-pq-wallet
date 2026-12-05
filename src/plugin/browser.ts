@@ -1,6 +1,9 @@
 import { WalletPluginMetadata, type LoginContext, type WalletPluginLoginResponse } from '@wharfkit/session'
 import { bytesToHex } from '@noble/hashes/utils.js'
 
+import type { PublicKey, Signature } from '@wharfkit/session'
+
+import { hybridKeyFromSeed, signHybrid } from '../core/hybrid.js'
 import { DEFAULT_LEVEL, keysFromSeed, signText, type AccountKeys, type MlDsaLevel } from '../core/keys.js'
 import { findAccount, PqWalletPlugin, type PqPluginOptions } from './common.js'
 
@@ -123,6 +126,19 @@ export class WalletPluginPqBrowser extends PqWalletPlugin {
   /** This browser's public key for new accounts: ML-DSA-65, 1,952 bytes. Makes the key on first use. */
   async publicKey(): Promise<Uint8Array> {
     return keysFromSeed(await this.seed(), DEFAULT_LEVEL).publicKey
+  }
+
+  /** This browser's K1 key for the optional hybrid (register it with pqauth::regkey's hybrid_key). */
+  async hybridPublicKey(): Promise<PublicKey> {
+    return hybridKeyFromSeed(await this.seed()).toPublic()
+  }
+
+  protected async signHybridText(text: string, hybridKey: PublicKey): Promise<Signature> {
+    const seed = await this.store.load()
+    if (!seed) throw new Error('This browser has no key. Log in again')
+    const key = hybridKeyFromSeed(seed)
+    if (!key.toPublic().equals(hybridKey)) throw new Error("The account's hybrid key is not this browser's K1 key")
+    return signHybrid(key, text)
   }
 
   /** Logs in with the ML-DSA-65 key, or with this browser's ML-DSA-44 key if only that one has an account. */

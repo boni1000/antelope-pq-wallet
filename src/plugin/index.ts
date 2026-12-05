@@ -1,4 +1,4 @@
-export { NoPqAccount, PqWalletPlugin, actionJson, findAccount, keyOf, nonceOf, type PqPluginOptions } from './common.js'
+export { NoPqAccount, PqWalletPlugin, actionJson, findAccount, hybridKeyOf, keyOf, nonceOf, type PqPluginOptions } from './common.js'
 export { IndexedDbKeyStore, MemoryKeyStore, WalletPluginPqBrowser, type PqKeyStore, type WalletPluginPqBrowserOptions } from './browser.js'
 export { QRL_RDNS, WalletPluginPqQrl, discoverQrlWallet, qrlMessageHash, verifyQrlSignature, type Eip1193Provider, type WalletPluginPqQrlOptions } from './qrl.js'
 export { WalletPluginPqExtension, discoverPqExtension, type Eip1193Like, type WalletPluginPqExtensionOptions } from './extension.js'

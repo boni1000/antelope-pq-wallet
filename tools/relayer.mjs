@@ -1,4 +1,4 @@
-// pqauth relayer: takes {account, nonce, expiration, actions, sig} from a post-quantum wallet, wraps it in
+// pqauth relayer: takes {account, nonce, expiration, actions, sig, hybrid_sig?} from a post-quantum wallet, wraps it in
 // pqauth::exec, signs that transaction with its own K1 key and pushes it. It pays CPU and NET; it cannot change what
 // the user signed (the contract checks the ML-DSA signature over chain, contract, account, nonce, expiry, actions).
 // Env: API (http://127.0.0.1:28888), RELAYER (pqrelay), CONTRACT (pqauth), KEYFILE (cleos key file), PORT (28950)
@@ -23,7 +23,8 @@ async function cosign(p) {
    if (typeof p.account !== 'string' || !Array.isArray(p.actions) || p.actions.length < 1 || p.actions.length > 8) throw new Error('bad request');
    const action = Action.from({
       account: CONTRACT, name: 'exec', authorization: [{ actor: RELAYER, permission: 'active' }],
-      data: { account: p.account, nonce: p.nonce, expiration: p.expiration, actions: p.actions, sig: p.sig },
+      data: { account: p.account, nonce: p.nonce, expiration: p.expiration, actions: p.actions, sig: p.sig,
+              ...(p.hybrid_sig ? { hybrid_sig: p.hybrid_sig } : {}) },
    }, abi);
    const info = await api.v1.chain.get_info();
    const tx = Transaction.from({ ...info.getTransactionHeader(60), actions: [action] });

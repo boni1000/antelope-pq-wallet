@@ -165,6 +165,22 @@ await A.answer(true)
 const r7cv = await r7c
 check("an account registered to another key is refused", r7cv.error?.includes("not registered with this wallet's key"), r7cv.error)
 
+// 7b. the optional K1 hybrid, switched in the popup: the next hello needs both signatures
+await popup.reload()
+await popup.waitForFunction(() => /^(on|off)/.test(document.getElementById('hybrid-status')?.textContent ?? ''))
+check('hybrid is off at first', (await popup.textContent('#hybrid-status')).startsWith('off'))
+await popup.click('#btn-hybrid')
+await popup.waitForFunction(() => /^(on|off)/.test(document.getElementById('hybrid-status')?.textContent ?? '') || document.getElementById('error')?.textContent, null, { timeout: 30000 })
+check('hybrid turned on from the popup', (await popup.textContent('#hybrid-status')).startsWith('on'), (await popup.textContent('#error')) || '')
+const runH = exttest(A, page, `${BASE}/?r=h#exttest=${encodeURIComponent('hybrid hello')}`)
+const signH = await A.answer(true)
+const logH = await runH
+check('sign window says the K1 key signs too', signH.body.includes('Hybrid: signed with your ML-DSA key and your K1 key'))
+check('hello with ML-DSA + K1 went through pqauth', logH.includes('EXTTEST OK') && logH.includes('3 hello(s)'), logH.split('\n')[1])
+await popup.click('#btn-hybrid')
+await popup.waitForFunction(() => /^off/.test(document.getElementById('hybrid-status')?.textContent ?? '') || document.getElementById('error')?.textContent, null, { timeout: 30000 })
+check('hybrid turned off again (both signatures)', (await popup.textContent('#hybrid-status')).startsWith('off'), (await popup.textContent('#error')) || '')
+
 // 8. restore the phrase in a fresh browser profile: same key
 const B = await launch()
 const pb = await popupOf(B)
@@ -211,6 +227,13 @@ async function browsertest(hash) {
 const b65 = await browsertest(`browsertest=${encodeURIComponent('browser key')}`)
 check('browser key: new account with ML-DSA-65, signs', b65.includes('BROWSERTEST OK') && b65.includes('ML-DSA-65') && b65.includes('1 hello(s)'), b65.split('\n')[1])
 const b44 = await browsertest(`browsertest44=${encodeURIComponent('older browser key')}`)
+const bh = await (async () => {
+  const p = await C.ctx.newPage()
+  await p.goto(`${BASE}/?r=${Math.random()}#browserhybrid=${encodeURIComponent('browser key, hybrid')}`)
+  await p.waitForFunction(() => /BROWSERHYBRID (OK|FAIL)/.test(document.getElementById('log')?.textContent ?? ''), null, { timeout: 90000 })
+  return p.textContent('#log')
+})()
+check('browser key: hybrid on, hello with ML-DSA + K1, hybrid off', bh.includes('BROWSERHYBRID OK') && bh.includes('hybrid rows while on: 1') && bh.includes('2 hello(s)'), bh.split('\n').slice(0, 2).join(' | '))
 check('browser key: an ML-DSA-44 account still logs in and signs', b44.includes('BROWSERTEST OK') && b44.includes('ML-DSA-44') && b44.includes('1 hello(s)'), b44.split('\n')[1])
 
 for (const w of [A, B, C]) {

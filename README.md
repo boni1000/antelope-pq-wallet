@@ -33,6 +33,7 @@ When a chain adds ML-DSA as a native key type, the same keys can sign transactio
 - **Keys from the first version.** Wallets made before ML-DSA-65 used ML-DSA-44 ("ml-dsa-44/*i*"), and they keep it. Restoring a phrase looks for an account with its ML-DSA-44 key first and keeps ML-DSA-44 if it finds one. The key kept in the page (browser plugin) also logs in with its ML-DSA-44 key if only that key has an account.
 - **pqauth schemes.** 1 = ML-DSA-44, 3 = ML-DSA-65 (both pure ML-DSA, empty context, over the signed text); 2 = ML-DSA-87 as the QRL Web3 Wallet signs.
 - **What is signed.** A readable text: "Alcor Chain post-quantum actions", "Sign only in an app you trust", then the hex digest of chain id, contract, account, nonce, expiry and actions. ML-DSA-65 keys sign a SHA-512 digest; ML-DSA-44 and QRL keys a SHA-256 digest. A signature over a digest is only as strong as the digest's collision resistance, and SHA-256 gives NIST category 2: enough for ML-DSA-44, but it would hold ML-DSA-65 below its category 3. (The QRL wallet hashes the text again with keccak-256, which caps it at category 2 whatever digest the text carries.) Wallet and contract both take the digest from the scheme the account registered.
+- **Optional K1 hybrid.** An account can also require a classical K1 signature, switched on and off in the popup. The K1 key comes from the same phrase (HKDF-SHA256(BIP-39 seed, "antelope-pq-wallet", "k1/*i*")) and signs sha256 of the same text. With it on, `pqauth::exec` needs both signatures, so the account stays safe while either ML-DSA or K1 holds (BSI recommends post-quantum signatures only in such a hybrid for now); changing or removing it needs both as well. In `pqauth` it is an optional last field of `regkey` (`hybrid_key`) and of `exec` (`hybrid_sig`), so callers that leave them out are unaffected. On the dev chain it adds about 150 µs of CPU and 64 B of NET per transaction. The key kept in the page has the same option; the QRL wallet has no K1 key, so it cannot use it.
 - **At rest.** The phrase is encrypted with your password: scrypt (N = 2¹⁵, r = 8, p = 1) gives an AES-256-GCM key. Only the sealed vault is written to storage.
 - **Unlocked.** The unlocked seed lives only in the background worker's memory (`storage.session`, never written to disk). It locks after 15 idle minutes.
 - **Signing.** A page sends the whole payload: chain, account, nonce, expiry and actions. The wallet then:
@@ -55,7 +56,7 @@ The end-to-end test and the example need a dev chain with `pqauth`, `pqecho`, th
 ```bash
 node example/serve.mjs   # http://localhost:28952
 npm run test:e2e         # Playwright opens Chromium with the extension
-npm run test:chain       # Node: each key level is accepted only with its own digest
+npm run test:chain       # Node: each key level only with its own digest; the K1 hybrid
 ```
 
 ## Browsers

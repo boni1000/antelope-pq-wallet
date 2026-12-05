@@ -67,12 +67,21 @@ async function refresh() {
 async function showChainAccount() {
   $('chain-account').textContent = '…'
   try {
-    const r = await call<{ account: string | null }>({ kind: 'chainAccount', network: $<HTMLSelectElement>('network').value })
+    const r = await call<{ account: string | null; hybrid: boolean }>({ kind: 'chainAccount', network: $<HTMLSelectElement>('network').value })
     $('chain-account').textContent = r.account ?? 'none yet'
     $<HTMLButtonElement>('btn-faucet').disabled = !!r.account
+    showHybrid(r.account ? r.hybrid : undefined)
   } catch (e) {
     $('chain-account').textContent = `unreachable (${(e as Error).message})`
   }
+}
+
+let hybridOn = false
+function showHybrid(on: boolean | undefined) {
+  hybridOn = !!on
+  $('hybrid-status').textContent = on === undefined ? 'needs an account' : on ? 'on (ML-DSA + K1)' : 'off (ML-DSA only)'
+  $('btn-hybrid').textContent = on ? 'Turn off' : 'Turn on'
+  $<HTMLButtonElement>('btn-hybrid').disabled = on === undefined
 }
 
 function checkPasswords(a: string, b: string) {
@@ -153,6 +162,18 @@ $('btn-faucet').onclick = async () => {
     $('chain-account').textContent = r.account
   } catch (e) {
     $<HTMLButtonElement>('btn-faucet').disabled = false
+    fail(e)
+  }
+}
+
+$('btn-hybrid').onclick = async () => {
+  try {
+    $<HTMLButtonElement>('btn-hybrid').disabled = true
+    $('hybrid-status').textContent = '…'
+    const r = await call<{ hybrid: boolean }>({ kind: 'hybrid', network: $<HTMLSelectElement>('network').value, on: !hybridOn })
+    showHybrid(r.hybrid)
+  } catch (e) {
+    showHybrid(hybridOn)
     fail(e)
   }
 }

@@ -52,6 +52,8 @@ export interface WalletAccount {
   /** pqauth scheme: 3 for ML-DSA-65, 1 for ML-DSA-44 */
   scheme: 1 | 3
   level: 44 | 65
+  /** The K1 public key for the optional hybrid (PUB_K1_…), from the same recovery phrase */
+  hybridKey: string
   fingerprint: string
 }
 
@@ -68,6 +70,8 @@ export interface ApprovalView {
   expiration?: string
   actions?: { contract: string; action: string; authorization: string; decoded?: unknown; raw?: string; error?: string }[]
   text?: string
+  /** The account uses the hybrid: the K1 key signs as well */
+  hybrid?: boolean
 }
 
 export const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')

@@ -8,6 +8,7 @@ import {
   Checksum256,
   Name,
   PermissionLevel,
+  PublicKey,
   Serializer,
   Signature,
   Transaction,
@@ -23,6 +24,7 @@ import {
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 
+import { verifyHybrid } from '../core/hybrid.js'
 import { keyFingerprint, payloadSigningText, SCHEME_MLDSA44, SCHEME_MLDSA65, SCHEME_QRL_MLDSA87, type ActionJson, type PqPayload } from '../core/signing.js'
 
 export interface PqPluginOptions {
@@ -69,6 +71,14 @@ export async function keyOf(client: APIClient, contract: NameType, account: Name
   return row && String(row.account) === String(name) ? { scheme: Number(row.scheme), nonce: Number(row.nonce) } : undefined
 }
 
+/** The classical key an account registered for the hybrid, or undefined if it does not use the hybrid. */
+export async function hybridKeyOf(client: APIClient, contract: NameType, account: NameType): Promise<PublicKey | undefined> {
+  const name = Name.from(account)
+  const res = await client.v1.chain.get_table_rows({ code: contract, scope: contract, table: 'hybrid', lower_bound: name, upper_bound: name, limit: 1 })
+  const row = res.rows[0] as { account: string; key: string } | undefined
+  return row && String(row.account) === String(name) ? PublicKey.from(row.key) : undefined
+}
+
 /** The next nonce pqauth expects from the account, or undefined if it has no key. */
 export async function nonceOf(client: APIClient, contract: NameType, account: NameType): Promise<number | undefined> {
   return (await keyOf(client, contract, account))?.nonce
@@ -109,9 +119,21 @@ export abstract class PqWalletPlugin extends AbstractWalletPlugin implements Wal
   /** Sign the text with the post-quantum key; the subclass checks the key is the session's. */
   protected abstract signText(text: string): Promise<Uint8Array>
 
-  /** Sign a payload. By default: build the text here and sign it; a wallet that builds the text itself overrides this. */
-  protected signPayload(_payload: PqPayload, text: string): Promise<Uint8Array> {
-    return this.signText(text)
+  /**
+   * The K1 signature over sha256(text) for an account that uses the hybrid, by the key registered as `hybridKey`.
+   * Wallets without a K1 key of their own (the QRL wallet) cannot act for such an account.
+   */
+  protected signHybridText(_text: string, _hybridKey: PublicKey): Promise<Signature> {
+    throw new Error('This account also needs a K1 signature (hybrid), which this wallet cannot make')
+  }
+
+  /**
+   * Sign a payload: the ML-DSA signature, and the K1 signature if the account uses the hybrid. By default the text is
+   * built here and signed; a wallet that builds the text itself overrides this.
+   */
+  protected async signPayload(_payload: PqPayload, text: string, hybridKey?: PublicKey): Promise<{ signature: Uint8Array; hybrid?: Signature }> {
+    const signature = await this.signText(text)
+    return { signature, hybrid: hybridKey ? await this.signHybridText(text, hybridKey) : undefined }
   }
 
   protected async loginWithKey(context: LoginContext, publicKey: Uint8Array): Promise<WalletPluginLoginResponse> {
@@ -144,9 +166,12 @@ export abstract class PqWalletPlugin extends AbstractWalletPlugin implements Wal
       actions: tx.actions.map(actionJson),
     }
     const text = payloadSigningText(payload, key.scheme)
-    const signature = await this.signPayload(payload, text)
+    const hybridKey = await hybridKeyOf(context.client, this.pq.contract, account)
+    const { signature, hybrid } = await this.signPayload(payload, text, hybridKey)
+    if (hybridKey && (!hybrid || !verifyHybrid(hybrid, text, hybridKey))) throw new Error("The wallet's K1 signature does not match the account's hybrid key")
     const out = await cosign(this.pq.relayer, {
       account: payload.account, nonce, expiration: payload.expiration, actions: payload.actions, sig: bytesToHex(signature),
+      ...(hybrid ? { hybrid_sig: String(hybrid) } : {}),
     })
 
     // The relayer's transaction replaces the dApp's: resolve it as a full transaction (its header is kept)

@@ -1,10 +1,11 @@
 // Background worker: the only place the unlocked key exists. Pages reach it through the content script; the
 // popup and the approval window talk to it directly. It signs only after the user approves in its own window,
 // and it builds the signed text itself from the payload (never from text a page supplies).
-import { ABI, APIClient, Checksum256, FetchProvider, Serializer } from '@wharfkit/antelope'
+import { ABI, APIClient, Checksum256, FetchProvider, PublicKey, Serializer } from '@wharfkit/antelope'
 import { sha256 } from '@noble/hashes/sha2.js'
 
 import {
+  accountHybridKey,
   accountKeys,
   checkPayload,
   DEFAULT_LEVEL,
@@ -17,6 +18,7 @@ import {
   schemeOfLevel,
   sealVault,
   seedFromMnemonic,
+  signHybrid,
   signText,
   type MlDsaLevel,
   type PqPayload,
@@ -62,9 +64,16 @@ function keysOf(s: Unlocked) {
   const seed = Uint8Array.from(s.seed.match(/../g)!, (h) => parseInt(h, 16))
   return accountKeys(seed, s.account, s.level ?? 44)
 }
+/** The account's K1 key for the optional hybrid, from the same recovery phrase. */
+function hybridOf(s: Unlocked) {
+  return accountHybridKey(Uint8Array.from(s.seed.match(/../g)!, (h) => parseInt(h, 16)), s.account)
+}
 function walletAccount(s: Unlocked): WalletAccount {
   const { publicKey, level } = keysOf(s)
-  return { publicKey: hex(publicKey), scheme: schemeOfLevel(level) as WalletAccount['scheme'], level, fingerprint: keyFingerprint(publicKey) }
+  return {
+    publicKey: hex(publicKey), scheme: schemeOfLevel(level) as WalletAccount['scheme'], level, fingerprint: keyFingerprint(publicKey),
+    hybridKey: String(hybridOf(s).toPublic()),
+  }
 }
 
 async function getVault(): Promise<SealedVault | undefined> {
@@ -134,6 +143,13 @@ async function keyRow(n: Network, account: string): Promise<KeyRow | undefined> 
   const r = await client(n).v1.chain.get_table_rows({ code: n.contract, scope: n.contract, table: 'keys', lower_bound: account as never, upper_bound: account as never, limit: 1 })
   return r.rows[0] as KeyRow | undefined
 }
+/** The classical key the account registered for the hybrid, if any. */
+async function hybridRow(n: Network, account: string): Promise<PublicKey | undefined> {
+  const r = await client(n).v1.chain.get_table_rows({ code: n.contract, scope: n.contract, table: 'hybrid', lower_bound: account as never, upper_bound: account as never, limit: 1 })
+  const row = r.rows[0] as { account: string; key: string } | undefined
+  return row && String(row.account) === account ? PublicKey.from(row.key) : undefined
+}
+
 async function accountForKey(n: Network, publicKey: string): Promise<string | undefined> {
   const h = Checksum256.from(sha256(Uint8Array.from(publicKey.match(/../g)!, (x) => parseInt(x, 16))))
   const r = await client(n).v1.chain.get_table_rows({
@@ -228,10 +244,11 @@ async function rpc(origin: string, method: string, params: unknown[]): Promise<u
     const registered = await keyRow(n, payload.account)
     if (!registered) throw new Error(`${payload.account} has no post-quantum key on ${n.name}`)
     const text = payloadSigningText(payload, Number(registered.scheme))
+    const hybridKey = await hybridRow(n, payload.account)
     const s0 = await getUnlocked()
     await askUser({
       id: crypto.randomUUID(), kind: 'sign', origin, locked: !s0, network: n.name, account: `${payload.account}@${n.permission}`,
-      nonce: payload.nonce, expiration: payload.expiration, actions, text,
+      nonce: payload.nonce, expiration: payload.expiration, actions, text, hybrid: !!hybridKey,
     })
     const s = await getUnlocked()
     if (!s) throw new Error('The wallet is locked')
@@ -240,9 +257,52 @@ async function rpc(origin: string, method: string, params: unknown[]): Promise<u
     if (!row || Number(row.scheme) !== Number(registered.scheme) || row.scheme !== schemeOfLevel(keys.level) || row.pubkey.toLowerCase() !== hex(keys.publicKey)) {
       throw new Error(`${payload.account} is not registered with this wallet's key on ${n.name}`)
     }
-    return { signature: hex(signText(keys, text)), publicKey: hex(keys.publicKey) }
+    let hybridSignature: string | undefined
+    if (hybridKey) {
+      const k1 = hybridOf(s)
+      if (!k1.toPublic().equals(hybridKey)) throw new Error(`${payload.account} uses another K1 key for the hybrid than this wallet's`)
+      hybridSignature = String(signHybrid(k1, text))
+    }
+    return { signature: hex(signText(keys, text)), publicKey: hex(keys.publicKey), ...(hybridSignature ? { hybridSignature } : {}) }
   }
   throw new Error(`Unknown method ${method}`)
+}
+
+// ---------- the optional K1 hybrid, switched from the popup ----------
+// pqauth::regkey with the same ML-DSA key and hybrid_key = this wallet's K1 key (on) or null (off), sent through
+// pqauth::exec and the network's relayer. Signed with the ML-DSA key, and with the K1 key while the hybrid is on.
+async function setHybrid(networkId: string, on: boolean): Promise<boolean> {
+  const s = await getUnlocked()
+  if (!s) throw new Error('Locked')
+  const n = NETWORKS.find((x) => x.id === networkId) ?? NETWORKS[0]
+  const me = walletAccount(s)
+  const account = await accountForKey(n, me.publicKey)
+  if (!account) throw new Error(`This key has no account on ${n.name} yet`)
+  const row = (await keyRow(n, account))!
+  const current = await hybridRow(n, account)
+  const k1 = hybridOf(s)
+  if (on ? current?.equals(k1.toPublic()) : !current) return on
+  if (current && !current.equals(k1.toPublic())) throw new Error(`${account} uses another K1 key for the hybrid than this wallet's`)
+  const abi = await abiOf(n, n.contract)
+  const data = Serializer.encode({ object: { account, scheme: row.scheme, pubkey: row.pubkey, hybrid_key: on ? String(k1.toPublic()) : null }, type: 'regkey', abi }).hexString
+  const chainId = String((await client(n).v1.chain.get_info()).chain_id)
+  const payload: PqPayload = {
+    chainId, contract: n.contract, account, nonce: Number(row.nonce),
+    expiration: new Date(Date.now() + 120_000).toISOString().slice(0, 19),
+    actions: [{ account: n.contract, name: 'regkey', authorization: [{ actor: account, permission: n.permission }], data }],
+  }
+  const text = payloadSigningText(payload, Number(row.scheme))
+  const r = await fetch(`${n.relayer.replace(/\/$/, '')}/exec`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      account, nonce: payload.nonce, expiration: payload.expiration, actions: payload.actions, sig: hex(signText(keysOf(s), text)),
+      ...(current ? { hybrid_sig: String(signHybrid(k1, text)) } : {}),
+    }),
+  })
+  const j = (await r.json().catch(() => ({}))) as { transaction_id?: string; error?: string }
+  if (!j.transaction_id) throw new Error(`Relayer: ${j.error ?? r.status}`)
+  return on
 }
 
 // ---------- popup and approval window ----------
@@ -279,8 +339,11 @@ async function control(msg: Record<string, unknown>): Promise<unknown> {
       const s = await getUnlocked()
       if (!s) throw new Error('Locked')
       const n = NETWORKS.find((x) => x.id === msg.network) ?? NETWORKS[0]
-      return { account: (await accountForKey(n, walletAccount(s).publicKey)) ?? null, network: n.name }
+      const account = (await accountForKey(n, walletAccount(s).publicKey)) ?? null
+      return { account, network: n.name, hybrid: account ? !!(await hybridRow(n, account)) : false }
     }
+    case 'hybrid':
+      return { hybrid: await setHybrid(String(msg.network), !!msg.on) }
     case 'faucet': {
       const s = await getUnlocked()
       if (!s) throw new Error('Locked')

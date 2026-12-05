@@ -3,6 +3,7 @@
 //   #exttest=<memo>  logs in with the extension and sends one hello without other clicks (used by test/e2e.mjs)
 //   #browsertest=<memo>  the same with the key in this browser; makes its account at the dev faucet if it has none
 //   #browsertest44=<memo>  a new browser key whose only account is ML-DSA-44, as before ML-DSA-65: login must use it
+//   #browserhybrid=<memo>  the browser key's account turns on the K1 hybrid, sends a hello with both signatures, turns it off
 import { SessionKit, type Session } from '@wharfkit/session'
 import { WebRenderer } from '@wharfkit/web-renderer'
 import { bytesToHex } from '@noble/hashes/utils.js'
@@ -90,6 +91,24 @@ async function enroll(scheme: number, publicKey: Uint8Array): Promise<string> {
   const j = (await r.json()) as { account?: string; error?: string }
   if (!j.account) throw new Error(j.error ?? `faucet answered ${r.status}`)
   return j.account
+}
+
+const bh = location.hash.match(/^#browserhybrid=(.*)$/)
+if (bh) {
+  try {
+    const s = (await kit.login({ chain: info.chain_id, walletPlugin: 'alcor-pq-browser' })).session
+    setSession(s)
+    const publicKey = await browserKey.publicKey()
+    const regkey = (hybrid_key: string | null) =>
+      s.transact({ action: { account: 'pqauth', name: 'regkey', authorization: [s.permissionLevel], data: { account: s.actor, scheme: schemeOfLevel(levelOfPublicKey(publicKey)!), pubkey: bytesToHex(publicKey), hybrid_key } } })
+    await regkey(String(await browserKey.hybridPublicKey()))
+    const onRow = await (await fetch(`${origin}/v1/chain/get_table_rows`, { method: 'POST', body: JSON.stringify({ code: 'pqauth', scope: 'pqauth', table: 'hybrid', lower_bound: String(s.actor), upper_bound: String(s.actor), json: true }) })).json() as { rows: unknown[] }
+    const sent = await hello(decodeURIComponent(bh[1]))
+    await regkey(null)
+    show(`BROWSERHYBRID OK\nhybrid rows while on: ${onRow.rows.length}\n${sent}`)
+  } catch (e) {
+    show(`BROWSERHYBRID FAIL: ${(e as Error).message}`)
+  }
 }
 
 const bt = location.hash.match(/^#browsertest(44)?=(.*)$/)

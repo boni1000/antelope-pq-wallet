@@ -14,7 +14,12 @@
 //    3  ML-DSA-65, the same way, with the SHA-512 digest (the wallet's default key; category 3 end to end)
 //    2  ML-DSA-87 as the QRL Web3 Wallet's personal_sign: context "ZOND", over
 //       keccak256("\x19QRL Signed Message:\n" + decimal length + text)
+//
+// Optional hybrid: an account can also register a classical key (K1 from the wallet). Then exec needs a second
+// signature, by that key over sha256(text), so the actions stay safe while either ML-DSA or K1 holds. Once the
+// hybrid key is set, changing or removing it goes through exec too, and so needs both signatures.
 #include <eosio/action.hpp>
+#include <eosio/binary_extension.hpp>
 #include <eosio/crypto.hpp>
 #include <eosio/eosio.hpp>
 #include <eosio/singleton.hpp>
@@ -66,6 +71,14 @@ class [[eosio::contract("pqauth")]] pqauth : public contract {
    using keys_t = multi_index<"keys"_n, pqkey,
                               indexed_by<"bykey"_n, const_mem_fun<pqkey, checksum256, &pqkey::by_key>>>;
 
+   // The classical key of an account that uses the hybrid: exec then needs its signature as well.
+   struct [[eosio::table]] hybridkey {
+      name       account;
+      public_key key;
+      uint64_t primary_key() const { return account.value; }
+   };
+   using hybrid_t = multi_index<"hybrid"_n, hybridkey>;
+
    // Set once by the contract account: signatures name the chain, so they cannot be replayed on another chain.
    [[eosio::action]] void init(const checksum256& chain_id) {
       require_auth(get_self());
@@ -74,7 +87,10 @@ class [[eosio::contract("pqauth")]] pqauth : public contract {
 
    // Register or replace the account's key. The account pays the RAM (about 1.5 / 2.1 / 2.8 KB for ML-DSA-44 / 65 / 87).
    // An exec-ed action authorized by account@pq also satisfies require_auth, so the key can be rotated post-quantum.
-   [[eosio::action]] void regkey(name account, uint8_t scheme, const bytes& pubkey) {
+   // hybrid_key (optional, may be left out): a classical key to require as well, or null to stop requiring one;
+   // left out, the hybrid setting stays as it is.
+   [[eosio::action]] void regkey(name account, uint8_t scheme, const bytes& pubkey,
+                                 const binary_extension<std::optional<public_key>>& hybrid_key) {
       require_auth(account);
       check((scheme == MLDSA44 && pubkey.size() == 1312) || (scheme == QRL_MLDSA87 && pubkey.size() == 2592) ||
                (scheme == MLDSA65 && pubkey.size() == 1952),
@@ -89,16 +105,32 @@ class [[eosio::contract("pqauth")]] pqauth : public contract {
          keys.emplace(account, [&](auto& k) { k.account = account; k.scheme = scheme; k.pubkey = pubkey; k.nonce = 0; k.keyhash = h; });
       else
          keys.modify(it, account, [&](auto& k) { k.scheme = scheme; k.pubkey = pubkey; k.keyhash = h; });
+
+      if (hybrid_key.has_value()) {
+         hybrid_t hy(get_self(), get_self().value);
+         auto hit = hy.find(account.value);
+         const auto& want = hybrid_key.value();
+         if (!want) {
+            if (hit != hy.end()) hy.erase(hit);
+         } else if (hit == hy.end()) {
+            hy.emplace(account, [&](auto& r) { r.account = account; r.key = *want; });
+         } else {
+            hy.modify(hit, account, [&](auto& r) { r.key = *want; });
+         }
+      }
    }
 
    [[eosio::action]] void delkey(name account) {
       require_auth(account);
       keys_t keys(get_self(), get_self().value);
       keys.erase(keys.require_find(account.value, "no post-quantum key for this account"));
+      hybrid_t hy(get_self(), get_self().value);
+      if (auto hit = hy.find(account.value); hit != hy.end()) hy.erase(hit);
    }
 
+   // hybrid_sig (optional): the classical key's signature over sha256(text), needed if the account uses the hybrid.
    [[eosio::action]] void exec(name account, uint64_t nonce, time_point_sec expiration, const std::vector<action>& actions,
-                               const bytes& sig) {
+                               const bytes& sig, const binary_extension<signature>& hybrid_sig) {
       keys_t keys(get_self(), get_self().value);
       const auto& k = keys.get(account.value, "no post-quantum key for this account");
       check(nonce == k.nonce, "wrong nonce");
@@ -138,6 +170,12 @@ class [[eosio::contract("pqauth")]] pqauth : public contract {
          r = PQCP_MLDSA_NATIVE_MLDSA87_verify(u8(sig.data()), h, sizeof h, ctx, sizeof ctx, u8(k.pubkey.data()));
       }
       check(r == 0, "post-quantum signature check failed");
+
+      hybrid_t hy(get_self(), get_self().value);
+      if (auto hit = hy.find(account.value); hit != hy.end()) {
+         check(hybrid_sig.has_value(), "this account also needs its classical (K1) signature: hybrid");
+         assert_recover_key(sha256(text.data(), text.size()), hybrid_sig.value(), hit->key);
+      }
 
       keys.modify(k, same_payer, [&](auto& row) { row.nonce++; });
       for (const auto& a : actions) a.send();

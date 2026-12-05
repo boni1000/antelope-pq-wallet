@@ -55,6 +55,12 @@
       <p class="muted">A test account has no classical key: only this wallet's ML-DSA key can act for it.</p>
     </div>
     <div class="card">
+      <h2>Hybrid with K1</h2>
+      <p>Status: <span id="hybrid-status" class="mono">…</span></p>
+      <div class="row"><button id="btn-hybrid" class="alt" disabled>Turn on</button></div>
+      <p class="muted">With the hybrid on, every action needs this wallet's ML-DSA signature and its K1 signature, so it stays safe while either one holds. Both keys come from your recovery phrase.</p>
+    </div>
+    <div class="card">
       <h2>Connected sites</h2>
       <ul id="sites" class="sites"></ul>
     </div>

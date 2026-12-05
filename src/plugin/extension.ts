@@ -1,6 +1,6 @@
 // WharfKit plugin for the Antelope PQ Wallet browser extension. The extension holds the ML-DSA key, decodes the
 // actions itself and asks the user; this plugin only finds it (EIP-6963), sends the payload and checks the answer.
-import { WalletPluginMetadata, type LoginContext, type WalletPluginLoginResponse } from '@wharfkit/session'
+import { Signature, WalletPluginMetadata, type LoginContext, type PublicKey, type WalletPluginLoginResponse } from '@wharfkit/session'
 import { hexToBytes } from '@noble/hashes/utils.js'
 
 import { levelOfPublicKey, verifyText } from '../core/keys.js'
@@ -69,17 +69,21 @@ export class WalletPluginPqExtension extends PqWalletPlugin {
     throw new Error('The extension signs payloads, not text')
   }
 
-  /** The extension builds the text itself; here the answer is checked against the text built in the page. */
-  protected async signPayload(payload: PqPayload, text: string): Promise<Uint8Array> {
+  /**
+   * The extension builds the text itself, and adds the K1 signature if the account uses the hybrid (it reads that from
+   * the chain on its own). Here the answer is checked against the text built in the page.
+   */
+  protected async signPayload(payload: PqPayload, text: string, hybridKey?: PublicKey): Promise<{ signature: Uint8Array; hybrid?: Signature }> {
     const { publicKey } = this.data as { publicKey?: string }
     if (typeof publicKey !== 'string') throw new Error('Log in with the wallet again')
-    const answer = (await (await this.provider()).request({ method: 'pq_signActions', params: [payload] })) as { signature?: string; publicKey?: string }
+    const answer = (await (await this.provider()).request({ method: 'pq_signActions', params: [payload] })) as { signature?: string; publicKey?: string; hybridSignature?: string }
     const signature = unhex(answer?.signature, 'signature')
     if (!levelOfPublicKey(unhex(answer?.publicKey, 'public key')) || answer.publicKey!.toLowerCase() !== publicKey) {
       throw new Error('The wallet signed with another key than this session')
     }
     if (!verifyText(hexToBytes(publicKey), text, signature)) throw new Error("The wallet's signature does not verify")
-    return signature
+    if (hybridKey && typeof answer.hybridSignature !== 'string') throw new Error('The wallet did not add the K1 signature this account needs (hybrid)')
+    return { signature, hybrid: hybridKey ? Signature.from(answer.hybridSignature!) : undefined }
   }
 
   private async provider(): Promise<Eip1193Like> {
