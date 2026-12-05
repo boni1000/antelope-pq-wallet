@@ -1,6 +1,6 @@
 # Antelope PQ Wallet
 
-A browser extension wallet with **post-quantum keys (ML-DSA-44, FIPS 204)** for Antelope chains.
+A browser extension wallet with **post-quantum keys (ML-DSA-65, FIPS 204)** for Antelope chains.
 
 > **Status: testnet only, not reviewed.** Do not use it for anything of value. The extension, the `pqauth` contract and the relayer have had no independent security review. See [SECURITY.md](SECURITY.md).
 
@@ -21,14 +21,17 @@ When a chain adds ML-DSA as a native key type, the same keys can sign transactio
 | `src/core` | Recovery phrase → keys, the password-encrypted vault, the text `pqauth` checks |
 | `src/extension` | The extension: background worker (holds the unlocked key), page provider (EIP-6963), popup, approval window |
 | `src/plugin` | WharfKit Session Kit wallet plugins: this extension, a key kept in the page, the QRL Web3 Wallet |
-| `contracts/pqauth` | The `pqauth` contract (ML-DSA-44 and ML-DSA-87 verification in WebAssembly) and `pqecho`, a test target |
+| `contracts/pqauth` | The `pqauth` contract (ML-DSA-44, ML-DSA-65 and ML-DSA-87 verification in WebAssembly) and `pqecho`, a test target |
 | `tools` | Relayer and dev-chain faucet |
 | `example` | A dApp page with WharfKit, and a small server that puts chain API, relayer and faucet on one origin |
 | `test` | Core test (Node) and end-to-end test (Playwright, extension loaded in Chromium) |
 
 ## How the wallet works
 
-- **Keys.** A 24-word BIP-39 recovery phrase is turned into account keys: account *i* gets an ML-DSA-44 key from the 32-byte seed HKDF-SHA256(BIP-39 seed, "antelope-pq-wallet", "ml-dsa-44/*i*"). The phrase alone restores every account.
+- **Keys.** A 24-word BIP-39 recovery phrase is turned into account keys: account *i* gets an ML-DSA-65 key from the 32-byte seed HKDF-SHA256(BIP-39 seed, "antelope-pq-wallet", "ml-dsa-65/*i*"). The phrase alone restores every account.
+- **Why ML-DSA-65.** It is NIST category 3, the lowest level that Germany's BSI (TR-02102-1) recommends; ANSSI also prefers level 3 or 5. A key is 1,952 bytes and a signature 3,309 bytes (ML-DSA-44: 1,312 and 2,420).
+- **Keys from the first version.** Wallets made before ML-DSA-65 used ML-DSA-44 ("ml-dsa-44/*i*"), and they keep it. Restoring a phrase looks for an account with its ML-DSA-44 key first and keeps ML-DSA-44 if it finds one. The key kept in the page (browser plugin) also logs in with its ML-DSA-44 key if only that key has an account.
+- **pqauth schemes.** 1 = ML-DSA-44, 3 = ML-DSA-65 (both pure ML-DSA, empty context, over the signed text); 2 = ML-DSA-87 as the QRL Web3 Wallet signs.
 - **At rest.** The phrase is encrypted with your password: scrypt (N = 2¹⁵, r = 8, p = 1) gives an AES-256-GCM key. Only the sealed vault is written to storage.
 - **Unlocked.** The unlocked seed lives only in the background worker's memory (`storage.session`, never written to disk). It locks after 15 idle minutes.
 - **Signing.** A page sends the whole payload: chain, account, nonce, expiry and actions. The wallet then:

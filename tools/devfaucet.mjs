@@ -1,5 +1,5 @@
 // Dev-chain faucet for post-quantum accounts (like the Alcor testnet faucet makes accounts for MetaMask / Phantom keys).
-// POST /enroll {scheme: 1|2, pubkey: hex}  ->  {account}
+// POST /enroll {scheme: 1|2|3, pubkey: hex}  ->  {account}
 // Creates pq + 8 random characters, then, signed with the dev key:
 //   permission pq under active, held by pqauth@eosio.code; pq linked to pqecho::hello and pqauth::regkey;
 //   pqauth::regkey with the given key; finally active and owner handed to pqauth@eosio.code.
@@ -55,7 +55,7 @@ const keyAuth = { threshold: 1, keys: [{ key: pub, weight: 1 }], accounts: [], w
 const codeAuth = { threshold: 1, keys: [], accounts: [{ permission: { actor: 'pqauth', permission: 'eosio.code' }, weight: 1 }], waits: [] };
 
 async function enroll({ scheme, pubkey }) {
-   if (![1, 2].includes(scheme) || typeof pubkey !== 'string' || !/^[0-9a-f]+$/i.test(pubkey)) throw new Error('scheme 1 or 2 and a hex public key');
+   if (![1, 2, 3].includes(scheme) || typeof pubkey !== 'string' || !/^[0-9a-f]+$/i.test(pubkey)) throw new Error('scheme 1, 2 or 3 and a hex public key');
    const chars = 'abcdefghijklmnopqrstuvwxyz12345';
    const account = 'pq' + Array.from({ length: 8 }, () => chars[randomInt(chars.length)]).join('');
    const as = (perm) => [{ actor: account, permission: perm }];

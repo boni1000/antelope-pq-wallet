@@ -1,9 +1,9 @@
-// WharfKit plugin for the Antelope PQ Wallet browser extension. The extension holds the ML-DSA-44 key, decodes the
+// WharfKit plugin for the Antelope PQ Wallet browser extension. The extension holds the ML-DSA key, decodes the
 // actions itself and asks the user; this plugin only finds it (EIP-6963), sends the payload and checks the answer.
 import { WalletPluginMetadata, type LoginContext, type WalletPluginLoginResponse } from '@wharfkit/session'
 import { hexToBytes } from '@noble/hashes/utils.js'
 
-import { verifyText } from '../core/keys.js'
+import { levelOfPublicKey, verifyText } from '../core/keys.js'
 import { type PqPayload } from '../core/signing.js'
 import { WALLET_INFO } from '../extension/shared.js'
 import { PqWalletPlugin, type PqPluginOptions } from './common.js'
@@ -75,7 +75,7 @@ export class WalletPluginPqExtension extends PqWalletPlugin {
     if (typeof publicKey !== 'string') throw new Error('Log in with the wallet again')
     const answer = (await (await this.provider()).request({ method: 'pq_signActions', params: [payload] })) as { signature?: string; publicKey?: string }
     const signature = unhex(answer?.signature, 'signature')
-    if (unhex(answer?.publicKey, 'public key').length !== 1312 || answer.publicKey!.toLowerCase() !== publicKey) {
+    if (!levelOfPublicKey(unhex(answer?.publicKey, 'public key')) || answer.publicKey!.toLowerCase() !== publicKey) {
       throw new Error('The wallet signed with another key than this session')
     }
     if (!verifyText(hexToBytes(publicKey), text, signature)) throw new Error("The wallet's signature does not verify")

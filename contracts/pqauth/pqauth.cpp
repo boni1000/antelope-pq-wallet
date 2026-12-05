@@ -10,6 +10,7 @@
 // digest = sha256(pack(chain_id, contract, account, nonce, expiration, actions)).
 // Schemes:
 //    1  ML-DSA-44 (FIPS 204), empty context, over the text itself (a browser key, e.g. @noble/post-quantum)
+//    3  ML-DSA-65, the same way (the wallet's default key)
 //    2  ML-DSA-87 as the QRL Web3 Wallet's personal_sign: context "ZOND", over
 //       keccak256("\x19QRL Signed Message:\n" + decimal length + text)
 #include <eosio/action.hpp>
@@ -24,6 +25,8 @@
 
 extern "C" {
 int PQCP_MLDSA_NATIVE_MLDSA44_verify(const uint8_t* sig, const uint8_t* m, size_t mlen, const uint8_t* ctx,
+                                     size_t ctxlen, const uint8_t* pk);
+int PQCP_MLDSA_NATIVE_MLDSA65_verify(const uint8_t* sig, const uint8_t* m, size_t mlen, const uint8_t* ctx,
                                      size_t ctxlen, const uint8_t* pk);
 int PQCP_MLDSA_NATIVE_MLDSA87_verify(const uint8_t* sig, const uint8_t* m, size_t mlen, const uint8_t* ctx,
                                      size_t ctxlen, const uint8_t* pk);
@@ -41,6 +44,7 @@ class [[eosio::contract("pqauth")]] pqauth : public contract {
 
    static constexpr uint8_t MLDSA44 = 1;
    static constexpr uint8_t QRL_MLDSA87 = 2;
+   static constexpr uint8_t MLDSA65 = 3;
    static constexpr uint32_t MAX_LIFETIME = 3600;   // seconds, as the chain's max_transaction_lifetime
    static constexpr size_t MAX_ACTIONS = 8;
 
@@ -67,11 +71,12 @@ class [[eosio::contract("pqauth")]] pqauth : public contract {
       config_t(get_self(), get_self().value).set(config{chain_id}, get_self());
    }
 
-   // Register or replace the account's key. The account pays the RAM (about 1.5 KB / 2.8 KB).
+   // Register or replace the account's key. The account pays the RAM (about 1.5 / 2.1 / 2.8 KB for ML-DSA-44 / 65 / 87).
    // An exec-ed action authorized by account@pq also satisfies require_auth, so the key can be rotated post-quantum.
    [[eosio::action]] void regkey(name account, uint8_t scheme, const bytes& pubkey) {
       require_auth(account);
-      check((scheme == MLDSA44 && pubkey.size() == 1312) || (scheme == QRL_MLDSA87 && pubkey.size() == 2592),
+      check((scheme == MLDSA44 && pubkey.size() == 1312) || (scheme == QRL_MLDSA87 && pubkey.size() == 2592) ||
+               (scheme == MLDSA65 && pubkey.size() == 1952),
             "unknown scheme or wrong public key size");
       keys_t keys(get_self(), get_self().value);
       const checksum256 h = sha256(pubkey.data(), pubkey.size());
@@ -118,6 +123,9 @@ class [[eosio::contract("pqauth")]] pqauth : public contract {
       if (k.scheme == MLDSA44) {
          check(sig.size() == 2420, "ML-DSA-44 signature must be 2420 bytes");
          r = PQCP_MLDSA_NATIVE_MLDSA44_verify(u8(sig.data()), u8(text.data()), text.size(), nullptr, 0, u8(k.pubkey.data()));
+      } else if (k.scheme == MLDSA65) {
+         check(sig.size() == 3309, "ML-DSA-65 signature must be 3309 bytes");
+         r = PQCP_MLDSA_NATIVE_MLDSA65_verify(u8(sig.data()), u8(text.data()), text.size(), nullptr, 0, u8(k.pubkey.data()));
       } else if (k.scheme == QRL_MLDSA87) {
          check(sig.size() == 4627, "ML-DSA-87 signature must be 4627 bytes");
          std::string m = "\x19QRL Signed Message:\n" + std::to_string(text.size()) + text;

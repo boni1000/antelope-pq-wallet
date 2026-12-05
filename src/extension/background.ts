@@ -7,15 +7,18 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import {
   accountKeys,
   checkPayload,
+  DEFAULT_LEVEL,
   isValidMnemonic,
   keyFingerprint,
   newMnemonic,
   normalizeMnemonic,
   openVault,
   payloadSigningText,
+  schemeOfLevel,
   sealVault,
   seedFromMnemonic,
   signText,
+  type MlDsaLevel,
   type PqPayload,
   type SealedVault,
 } from '../core/index.js'
@@ -27,6 +30,8 @@ const AUTO_LOCK_MS = 15 * 60 * 1000
 interface Unlocked {
   seed: string // BIP-39 seed, hex
   account: number
+  /** ML-DSA level of the vault's keys */
+  level: MlDsaLevel
   at: number
 }
 let mem: Unlocked | null = null
@@ -55,11 +60,11 @@ async function lock() {
 
 function keysOf(s: Unlocked) {
   const seed = Uint8Array.from(s.seed.match(/../g)!, (h) => parseInt(h, 16))
-  return accountKeys(seed, s.account)
+  return accountKeys(seed, s.account, s.level ?? 44)
 }
 function walletAccount(s: Unlocked): WalletAccount {
-  const { publicKey } = keysOf(s)
-  return { publicKey: hex(publicKey), scheme: 1, fingerprint: keyFingerprint(publicKey) }
+  const { publicKey, level } = keysOf(s)
+  return { publicKey: hex(publicKey), scheme: schemeOfLevel(level) as WalletAccount['scheme'], level, fingerprint: keyFingerprint(publicKey) }
 }
 
 async function getVault(): Promise<SealedVault | undefined> {
@@ -73,7 +78,23 @@ async function unlock(password: string) {
   const v = await getVault()
   if (!v) throw new Error('No wallet yet')
   const c = await openVault(v, password)
-  await setUnlocked({ seed: hex(seedFromMnemonic(c.mnemonic)), account: c.accounts[0] ?? 0, at: Date.now() })
+  await setUnlocked({ seed: hex(seedFromMnemonic(c.mnemonic)), account: c.accounts[0] ?? 0, level: c.level ?? 44, at: Date.now() })
+}
+
+/**
+ * The level for a new or restored wallet: ML-DSA-65, unless the phrase's ML-DSA-44 key (from before ML-DSA-65) already
+ * has an account on a network the wallet can reach; then ML-DSA-44, so restoring an older phrase finds its account.
+ */
+async function levelForPhrase(mnemonic: string): Promise<MlDsaLevel> {
+  const old = hex(accountKeys(seedFromMnemonic(mnemonic), 0, 44).publicKey)
+  for (const n of NETWORKS) {
+    try {
+      if (await accountForKey(n, old)) return 44
+    } catch {
+      // network unreachable: nothing found there
+    }
+  }
+  return DEFAULT_LEVEL
 }
 
 // ---------- networks ----------
@@ -213,7 +234,7 @@ async function rpc(origin: string, method: string, params: unknown[]): Promise<u
     if (!s) throw new Error('The wallet is locked')
     const keys = keysOf(s)
     const row = await keyRow(n, payload.account)
-    if (!row || row.scheme !== 1 || row.pubkey.toLowerCase() !== hex(keys.publicKey)) {
+    if (!row || row.scheme !== schemeOfLevel(keys.level) || row.pubkey.toLowerCase() !== hex(keys.publicKey)) {
       throw new Error(`${payload.account} is not registered with this wallet's key on ${n.name}`)
     }
     return { signature: hex(signText(keys, text)), publicKey: hex(keys.publicKey) }
@@ -234,7 +255,8 @@ async function control(msg: Record<string, unknown>): Promise<unknown> {
       const mnemonic = normalizeMnemonic(String(msg.mnemonic))
       if (!isValidMnemonic(mnemonic)) throw new Error('Not a valid 24-word recovery phrase')
       if (await getVault()) throw new Error('A wallet already exists')
-      await ext.storage.local.set({ vault: await sealVault({ mnemonic, accounts: [0] }, String(msg.password)) })
+      const level = await levelForPhrase(mnemonic)
+      await ext.storage.local.set({ vault: await sealVault({ mnemonic, accounts: [0], level }, String(msg.password)) })
       await unlock(String(msg.password))
       return {}
     }
@@ -261,7 +283,7 @@ async function control(msg: Record<string, unknown>): Promise<unknown> {
       if (!s) throw new Error('Locked')
       const n = NETWORKS.find((x) => x.id === msg.network) ?? NETWORKS[0]
       if (!n.faucet) throw new Error(`${n.name} has no faucet`)
-      const r = await fetch(`${n.faucet}/enroll`, { method: 'POST', body: JSON.stringify({ scheme: 1, pubkey: walletAccount(s).publicKey }) })
+      const r = await fetch(`${n.faucet}/enroll`, { method: 'POST', body: JSON.stringify({ scheme: walletAccount(s).scheme, pubkey: walletAccount(s).publicKey }) })
       const j = (await r.json()) as { account?: string; error?: string }
       if (!j.account) throw new Error(j.error ?? `faucet answered ${r.status}`)
       return { account: j.account }

@@ -2,4 +2,4 @@ export { NoPqAccount, PqWalletPlugin, actionJson, findAccount, nonceOf, type PqP
 export { IndexedDbKeyStore, MemoryKeyStore, WalletPluginPqBrowser, type PqKeyStore, type WalletPluginPqBrowserOptions } from './browser.js'
 export { QRL_RDNS, WalletPluginPqQrl, discoverQrlWallet, qrlMessageHash, verifyQrlSignature, type Eip1193Provider, type WalletPluginPqQrlOptions } from './qrl.js'
 export { WalletPluginPqExtension, discoverPqExtension, type Eip1193Like, type WalletPluginPqExtensionOptions } from './extension.js'
-export { PQ_SIGNING_PREFIX, SCHEME_MLDSA44, SCHEME_QRL_MLDSA87, keyFingerprint, payloadSigningText, pqSigningText, type ActionJson, type PqPayload } from '../core/signing.js'
+export { PQ_SIGNING_PREFIX, SCHEME_MLDSA44, SCHEME_MLDSA65, SCHEME_QRL_MLDSA87, keyFingerprint, payloadSigningText, pqSigningText, type ActionJson, type PqPayload } from '../core/signing.js'

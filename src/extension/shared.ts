@@ -47,9 +47,11 @@ export const NETWORKS: Network[] = [
 export type RpcMethod = 'pq_requestAccounts' | 'pq_accounts' | 'pq_signActions'
 
 export interface WalletAccount {
-  /** Hex of the ML-DSA-44 public key (1,312 bytes). */
+  /** Hex of the ML-DSA public key: 1,952 bytes for ML-DSA-65, 1,312 for ML-DSA-44. */
   publicKey: string
-  scheme: 1
+  /** pqauth scheme: 3 for ML-DSA-65, 1 for ML-DSA-44 */
+  scheme: 1 | 3
+  level: 44 | 65
   fingerprint: string
 }
 

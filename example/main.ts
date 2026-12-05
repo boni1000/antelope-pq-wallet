@@ -1,15 +1,20 @@
 // Example dApp: post-quantum Antelope accounts with WharfKit. Served by serve.mjs, which puts the chain API (/v1),
 // the relayer (/relay) and the dev faucet (/faucet) on this page's origin.
 //   #exttest=<memo>  logs in with the extension and sends one hello without other clicks (used by test/e2e.mjs)
+//   #browsertest=<memo>  the same with the key in this browser; makes its account at the dev faucet if it has none
+//   #browsertest44=<memo>  a new browser key whose only account is ML-DSA-44, as before ML-DSA-65: login must use it
 import { SessionKit, type Session } from '@wharfkit/session'
 import { WebRenderer } from '@wharfkit/web-renderer'
+import { bytesToHex } from '@noble/hashes/utils.js'
 
-import { WalletPluginPqBrowser, WalletPluginPqExtension, WalletPluginPqQrl } from '../src/plugin/index.js'
+import { keysFromSeed, levelOfPublicKey, schemeOfLevel } from '../src/core/keys.js'
+import { MemoryKeyStore, WalletPluginPqBrowser, WalletPluginPqExtension, WalletPluginPqQrl } from '../src/plugin/index.js'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const origin = location.origin
 const relayer = `${origin}/relay`
-const plugins = [new WalletPluginPqExtension({ relayer }), new WalletPluginPqBrowser({ relayer }), new WalletPluginPqQrl({ relayer })]
+const browserKey = new WalletPluginPqBrowser({ relayer })
+const plugins = [new WalletPluginPqExtension({ relayer }), browserKey, new WalletPluginPqQrl({ relayer })]
 let session: Session | undefined
 let kit: SessionKit
 
@@ -77,5 +82,42 @@ if (m) {
     show(`EXTTEST OK\nlogin ${s.permissionLevel}\n${await hello(decodeURIComponent(m[1]))}`)
   } catch (e) {
     show(`EXTTEST FAIL: ${(e as Error).message}`)
+  }
+}
+
+async function enroll(scheme: number, publicKey: Uint8Array): Promise<string> {
+  const r = await fetch(`${origin}/faucet/enroll`, { method: 'POST', body: JSON.stringify({ scheme, pubkey: bytesToHex(publicKey) }) })
+  const j = (await r.json()) as { account?: string; error?: string }
+  if (!j.account) throw new Error(j.error ?? `faucet answered ${r.status}`)
+  return j.account
+}
+
+const bt = location.hash.match(/^#browsertest(44)?=(.*)$/)
+if (bt) {
+  try {
+    let k = kit
+    if (bt[1]) {
+      const store = new MemoryKeyStore()
+      const seed = crypto.getRandomValues(new Uint8Array(32))
+      await store.save(seed)
+      await enroll(1, keysFromSeed(seed, 44).publicKey)
+      k = new SessionKit({ appName: 'pqdemo44', chains: [{ id: info.chain_id, url: origin }], ui: new WebRenderer(), walletPlugins: [new WalletPluginPqBrowser({ relayer, keyStore: store })] })
+    }
+    const login = async () => (await k.login({ chain: info.chain_id, walletPlugin: 'alcor-pq-browser' })).session
+    let s: Session
+    try {
+      s = await login()
+    } catch (e) {
+      // Session Kit passes the plugin's NoPqAccount on as a plain Error with its message
+      if (!String((e as Error).message).includes('NoPqAccount')) throw e
+      const publicKey = await browserKey.publicKey()
+      await enroll(schemeOfLevel(levelOfPublicKey(publicKey)!), publicKey)
+      s = await login()
+    }
+    setSession(s)
+    const level = (s.walletPlugin.data as { level?: number }).level
+    show(`BROWSERTEST OK\nlogin ${s.permissionLevel} ML-DSA-${level}\n${await hello(decodeURIComponent(bt[2]))}`)
+  } catch (e) {
+    show(`BROWSERTEST FAIL: ${(e as Error).message}`)
   }
 }

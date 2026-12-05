@@ -23,7 +23,7 @@ import {
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 
-import { keyFingerprint, payloadSigningText, type ActionJson, type PqPayload } from '../core/signing.js'
+import { keyFingerprint, payloadSigningText, SCHEME_MLDSA44, SCHEME_MLDSA65, SCHEME_QRL_MLDSA87, type ActionJson, type PqPayload } from '../core/signing.js'
 
 export interface PqPluginOptions {
   /** Relayer base URL; the plugin posts to `${relayer}/cosign`. */
@@ -34,11 +34,13 @@ export interface PqPluginOptions {
   permission?: string
 }
 
-/** No account has registered this key in pqauth yet. */
+/** No account has registered this key in pqauth yet. `scheme` is the one to register it with (pqauth::regkey). */
 export class NoPqAccount extends Error {
+  readonly scheme: number
   constructor(readonly publicKey: Uint8Array) {
     super(`No account uses this post-quantum key yet (key ${keyFingerprint(publicKey)}). Create one first`)
     this.name = 'NoPqAccount'
+    this.scheme = publicKey.length === 1952 ? SCHEME_MLDSA65 : publicKey.length === 2592 ? SCHEME_QRL_MLDSA87 : SCHEME_MLDSA44
   }
 }
 

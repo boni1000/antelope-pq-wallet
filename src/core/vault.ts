@@ -15,6 +15,8 @@ export interface VaultContents {
   mnemonic: string
   /** Accounts the user has added, by index. */
   accounts: number[]
+  /** ML-DSA level of the keys. Missing in vaults made before ML-DSA-65: those keep ML-DSA-44. */
+  level?: 44 | 65
 }
 
 const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b))

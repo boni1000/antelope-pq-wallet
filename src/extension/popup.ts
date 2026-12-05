@@ -38,6 +38,7 @@ async function refresh() {
   if (!state.unlocked) return show('view-locked')
   show('view-main')
   $('fingerprint').textContent = state.account!.fingerprint
+  $('level').textContent = String(state.account!.level)
   const sel = $<HTMLSelectElement>('network')
   if (!sel.options.length) for (const n of state.networks) sel.add(new Option(n.name, n.id))
   const ul = $('sites')

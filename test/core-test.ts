@@ -1,7 +1,11 @@
 // Core checks without a browser or a chain: recovery phrase -> keys, vault, signing text, payload checks.
 import {
   accountKeys,
+  accountSeed,
   checkPayload,
+  keysFromSeed,
+  levelOfPublicKey,
+  schemeOfLevel,
   isValidMnemonic,
   keyFingerprint,
   newMnemonic,
@@ -14,6 +18,10 @@ import {
   PQ_SIGNING_PREFIX,
   type PqPayload,
 } from '../src/core/index.js'
+import { hkdf } from '@noble/hashes/hkdf.js'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { utf8ToBytes } from '@noble/hashes/utils.js'
+import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js'
 
 declare const process: { exit(code: number): never }
 let failed = 0
@@ -38,7 +46,14 @@ const seed = seedFromMnemonic(m)
 const k0 = accountKeys(seed, 0), k0b = accountKeys(seedFromMnemonic('  ' + m.toUpperCase().replace(/ /g, '   ') + ' '), 0), k1 = accountKeys(seed, 1)
 check('same phrase gives the same key (case and spaces ignored)', keyFingerprint(k0.publicKey) === keyFingerprint(k0b.publicKey), keyFingerprint(k0.publicKey))
 check('account 1 has another key', keyFingerprint(k0.publicKey) !== keyFingerprint(k1.publicKey))
-check('ML-DSA-44 key sizes', k0.publicKey.length === 1312 && k0.secretKey.length === 2560)
+check('new keys are ML-DSA-65 (key sizes, scheme 3)', k0.level === 65 && k0.publicKey.length === 1952 && k0.secretKey.length === 4032 && schemeOfLevel(k0.level) === 3)
+const old0 = accountKeys(seed, 0, 44)
+check('ML-DSA-44 key of the same phrase still there (key sizes, scheme 1)', old0.level === 44 && old0.publicKey.length === 1312 && old0.secretKey.length === 2560 && schemeOfLevel(44) === 1)
+const before65 = ml_dsa44.keygen(hkdf(sha256, seed, utf8ToBytes('antelope-pq-wallet'), utf8ToBytes('ml-dsa-44/0'), 32))
+check('ML-DSA-44 key unchanged from the first version', keyFingerprint(before65.publicKey) === keyFingerprint(old0.publicKey))
+check('the two levels have different seeds', keyFingerprint(accountSeed(seed, 0, 44)) !== keyFingerprint(accountSeed(seed, 0, 65)))
+check('level from public key size', levelOfPublicKey(k0.publicKey) === 65 && levelOfPublicKey(old0.publicKey) === 44 && levelOfPublicKey(new Uint8Array(2592)) === undefined)
+check('one 32-byte seed, two unrelated keys', keyFingerprint(keysFromSeed(new Uint8Array(32), 65).publicKey) !== keyFingerprint(keysFromSeed(new Uint8Array(32), 44).publicKey))
 
 // vault
 const sealed = await sealVault({ mnemonic: m, accounts: [0] }, 'correct horse 1')
@@ -66,6 +81,11 @@ const sig = signText(k0, text)
 check('signature verifies with the key', verifyText(k0.publicKey, text, sig))
 check('signature does not verify with another key', !verifyText(k1.publicKey, text, sig))
 check('signature does not verify on another text', !verifyText(k0.publicKey, payloadSigningText({ ...payload, nonce: 4 }), sig))
+check('ML-DSA-65 signature is 3,309 bytes', sig.length === 3309)
+const sig44 = signText(old0, text)
+check('ML-DSA-44 signature (2,420 bytes) verifies with its key', sig44.length === 2420 && verifyText(old0.publicKey, text, sig44))
+check('a signature of one level does not pass as the other', !verifyText(old0.publicKey, text, sig) && !verifyText(k0.publicKey, text, sig44))
+check('signing is hedged (two signatures differ)', keyFingerprint(signText(k0, text)) !== keyFingerprint(sig))
 
 // payload checks
 check('bad chain id refused', await throws(() => checkPayload({ ...payload, chainId: 'xyz' }), 'bad chain id'))

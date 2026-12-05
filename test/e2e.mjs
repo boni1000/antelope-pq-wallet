@@ -4,6 +4,12 @@ import { chromium } from 'playwright'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { generateMnemonic, mnemonicToSeedSync } from '@scure/bip39'
+import { wordlist } from '@scure/bip39/wordlists/english.js'
+import { hkdf } from '@noble/hashes/hkdf.js'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
+import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js'
 
 const EXT = new URL('../dist/extension', import.meta.url).pathname
 const BASE = process.env.BASE || 'http://localhost:28952'
@@ -97,6 +103,7 @@ await popup.click('#btn-create-confirm')
 await popup.waitForSelector('#view-main:not(.hidden)')
 const fingerprint = await popup.textContent('#fingerprint')
 check('wallet created and unlocked', /^[0-9a-f]{4}(-[0-9a-f]{4}){3}$/.test(fingerprint), fingerprint)
+check('a new wallet has an ML-DSA-65 key', (await popup.textContent('#level')) === '65')
 
 // 2. a test account from the faucet
 await popup.waitForFunction(() => document.getElementById('chain-account').textContent !== '…')
@@ -170,7 +177,41 @@ check('restore gives the same key', (await pb.textContent('#fingerprint')) === f
 await pb.waitForFunction(() => document.getElementById('chain-account').textContent !== '…')
 check('and finds the same account', (await pb.textContent('#chain-account')) === account)
 
-for (const w of [A, B]) {
+// 9. a phrase from before ML-DSA-65, whose ML-DSA-44 key has an account: restoring keeps ML-DSA-44 and can sign
+const oldWords = generateMnemonic(wordlist, 256)
+const old44 = ml_dsa44.keygen(hkdf(sha256, mnemonicToSeedSync(oldWords), utf8ToBytes('antelope-pq-wallet'), utf8ToBytes('ml-dsa-44/0'), 32))
+const enrolled = await (await fetch(`${BASE}/faucet/enroll`, { method: 'POST', body: JSON.stringify({ scheme: 1, pubkey: bytesToHex(old44.publicKey) }) })).json()
+const C = await launch()
+const pc = await popupOf(C)
+await pc.click('#btn-restore')
+await pc.fill('#restore-words', oldWords)
+await pc.fill('#rpw1', 'third-password')
+await pc.fill('#rpw2', 'third-password')
+await pc.click('#btn-restore-confirm')
+await pc.waitForSelector('#view-main:not(.hidden)')
+check('an older phrase restores its ML-DSA-44 key', (await pc.textContent('#level')) === '44')
+await pc.waitForFunction(() => document.getElementById('chain-account').textContent !== '…')
+check('and finds its account', !!enrolled.account && (await pc.textContent('#chain-account')) === enrolled.account, enrolled.account)
+const pageC = await C.ctx.newPage()
+const run9 = exttest(C, pageC, `${BASE}/?r=9#exttest=${encodeURIComponent('from an ML-DSA-44 key')}`)
+await C.answer(true)
+await C.answer(true)
+const log9 = await run9
+check('ML-DSA-44 key still signs through pqauth (scheme 1)', log9.includes('EXTTEST OK') && log9.includes('1 hello(s)'), log9.split('\n')[1])
+
+// 10. the key kept in the browser, without the extension: ML-DSA-65 for a new key, ML-DSA-44 for an older account
+async function browsertest(hash) {
+  const p = await C.ctx.newPage()
+  await p.goto(`${BASE}/?r=${Math.random()}#${hash}`)
+  await p.waitForFunction(() => /BROWSERTEST (OK|FAIL)/.test(document.getElementById('log')?.textContent ?? ''), null, { timeout: 90000 })
+  return p.textContent('#log')
+}
+const b65 = await browsertest(`browsertest=${encodeURIComponent('browser key')}`)
+check('browser key: new account with ML-DSA-65, signs', b65.includes('BROWSERTEST OK') && b65.includes('ML-DSA-65') && b65.includes('1 hello(s)'), b65.split('\n')[1])
+const b44 = await browsertest(`browsertest44=${encodeURIComponent('older browser key')}`)
+check('browser key: an ML-DSA-44 account still logs in and signs', b44.includes('BROWSERTEST OK') && b44.includes('ML-DSA-44') && b44.includes('1 hello(s)'), b44.split('\n')[1])
+
+for (const w of [A, B, C]) {
   await w.ctx.close()
   rmSync(w.dir, { recursive: true, force: true })
 }

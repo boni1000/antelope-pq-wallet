@@ -8,6 +8,7 @@ export const PQ_SIGNING_PREFIX = 'Alcor Chain post-quantum actions\nSign only in
 /** pqauth key schemes. */
 export const SCHEME_MLDSA44 = 1
 export const SCHEME_QRL_MLDSA87 = 2
+export const SCHEME_MLDSA65 = 3
 
 /** An action as it travels between page, extension and relayer: data already encoded, as hex. */
 export interface ActionJson {

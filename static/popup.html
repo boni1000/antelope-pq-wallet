@@ -13,7 +13,7 @@
   </div>
 
   <section id="view-new" class="card hidden">
-    <p>Post-quantum (ML-DSA-44) keys for Antelope accounts, used through the <span class="mono">pqauth</span> contract.</p>
+    <p>Post-quantum (ML-DSA) keys for Antelope accounts, used through the <span class="mono">pqauth</span> contract.</p>
     <div class="row"><button id="btn-create">Create a wallet</button><button id="btn-restore" class="alt">Restore from phrase</button></div>
   </section>
 
@@ -44,7 +44,7 @@
   <section id="view-main" class="hidden" style="display:grid;gap:12px">
     <div class="card">
       <h2>Key</h2>
-      <p>ML-DSA-44 · <span id="fingerprint" class="mono"></span></p>
+      <p>ML-DSA-<span id="level">65</span> · <span id="fingerprint" class="mono"></span></p>
       <div class="row"><button id="btn-copy" class="alt">Copy public key</button><span id="copied" class="muted"></span></div>
     </div>
     <div class="card">

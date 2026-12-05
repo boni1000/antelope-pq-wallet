@@ -1,10 +1,14 @@
 import { WalletPluginMetadata, type LoginContext, type WalletPluginLoginResponse } from '@wharfkit/session'
-import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js'
-import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
 
-import { PqWalletPlugin, type PqPluginOptions } from './common.js'
+import { DEFAULT_LEVEL, keysFromSeed, signText, type AccountKeys, type MlDsaLevel } from '../core/keys.js'
+import { findAccount, PqWalletPlugin, type PqPluginOptions } from './common.js'
 
-/** Where the browser key's 32-byte seed lives. The ML-DSA-44 key is rebuilt from it exactly. */
+/**
+ * Where the browser key's 32-byte seed lives. The ML-DSA key is rebuilt from it exactly: ML-DSA-65 for new accounts,
+ * ML-DSA-44 for an account registered before (FIPS 204 key generation mixes the parameter set into the seed, so the
+ * two keys are unrelated).
+ */
 export interface PqKeyStore {
   load(): Promise<Uint8Array | null>
   save(seed: Uint8Array): Promise<void>
@@ -85,13 +89,15 @@ export interface WalletPluginPqBrowserOptions extends PqPluginOptions {
 
 interface BrowserSessionData {
   publicKey: string
+  /** Missing in sessions saved before ML-DSA-65: those are ML-DSA-44 */
+  level?: MlDsaLevel
 }
 
-/** An ML-DSA-44 key kept in this browser (pqauth scheme 1). Nothing to install. */
+/** An ML-DSA-65 key kept in this browser (pqauth scheme 3; scheme 1, ML-DSA-44, for older accounts). Nothing to install. */
 export class WalletPluginPqBrowser extends PqWalletPlugin {
   readonly metadata = WalletPluginMetadata.from({
     name: 'Post-quantum key in this browser',
-    description: 'An ML-DSA-44 key kept in this browser; actions go through pqauth and a relayer',
+    description: 'An ML-DSA-65 key kept in this browser; actions go through pqauth and a relayer',
   })
 
   private readonly store: PqKeyStore
@@ -105,30 +111,43 @@ export class WalletPluginPqBrowser extends PqWalletPlugin {
     return 'alcor-pq-browser'
   }
 
-  /** This browser's ML-DSA-44 public key (1,312 bytes). Makes the key on first use. */
-  async publicKey(): Promise<Uint8Array> {
+  private async seed(): Promise<Uint8Array> {
     let seed = await this.store.load()
     if (!seed) {
       seed = crypto.getRandomValues(new Uint8Array(32))
       await this.store.save(seed)
     }
-    return ml_dsa44.keygen(seed).publicKey
+    return seed
   }
 
+  /** This browser's public key for new accounts: ML-DSA-65, 1,952 bytes. Makes the key on first use. */
+  async publicKey(): Promise<Uint8Array> {
+    return keysFromSeed(await this.seed(), DEFAULT_LEVEL).publicKey
+  }
+
+  /** Logs in with the ML-DSA-65 key, or with this browser's ML-DSA-44 key if only that one has an account. */
   async login(context: LoginContext): Promise<WalletPluginLoginResponse> {
-    const publicKey = await this.publicKey()
-    const response = await this.loginWithKey(context, publicKey)
-    const data: BrowserSessionData = { publicKey: bytesToHex(publicKey) }
+    if (!context.chain) throw new Error('Choose a chain first')
+    const seed = await this.seed()
+    let keys: AccountKeys = keysFromSeed(seed, DEFAULT_LEVEL)
+    const client = context.getClient(context.chain)
+    if (!(await findAccount(client, this.pq.contract, keys.publicKey))) {
+      const old = keysFromSeed(seed, 44)
+      if (await findAccount(client, this.pq.contract, old.publicKey)) keys = old
+    }
+    const response = await this.loginWithKey(context, keys.publicKey)
+    const data: BrowserSessionData = { publicKey: bytesToHex(keys.publicKey), level: keys.level }
     this.data = { ...data }
     return response
   }
 
   protected async signText(text: string): Promise<Uint8Array> {
-    const { publicKey } = this.data as Partial<BrowserSessionData>
+    const { publicKey, level = 44 } = this.data as Partial<BrowserSessionData>
     const seed = await this.store.load()
     if (!seed || typeof publicKey !== 'string') throw new Error('This browser has no post-quantum key for this session. Log in again')
-    const keys = ml_dsa44.keygen(seed)
+    if (level !== 44 && level !== 65) throw new Error('Unknown key level in this session. Log in again')
+    const keys = keysFromSeed(seed, level)
     if (bytesToHex(keys.publicKey) !== publicKey) throw new Error("This browser's key is not the one this session logged in with")
-    return ml_dsa44.sign(utf8ToBytes(text), keys.secretKey)
+    return signText(keys, text)
   }
 }
