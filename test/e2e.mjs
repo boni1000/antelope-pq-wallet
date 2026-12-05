@@ -121,6 +121,7 @@ const connect = await A.answer(true)
 check('connect window asks first', connect.title === 'Connect to this site?' && connect.body.includes(fingerprint))
 const sign1 = await A.answer(true).catch(async (e) => { console.log('page log:', await page.textContent('#log')); throw e })
 check('sign window shows the decoded action', sign1.title === 'Sign these actions?' && sign1.body.includes('pqecho :: hello') && sign1.body.includes('hello from the extension') && sign1.body.includes(`${account}@pq`))
+check('ML-DSA-65 signs the text with the SHA-512 digest (128 hex)', /\n[0-9a-f]{128}(?![0-9a-f])/.test(sign1.body))
 const log1 = await run1
 check('hello went through pqauth', log1.includes('EXTTEST OK') && log1.includes('1 hello(s)'), log1.split('\n')[1])
 
@@ -195,8 +196,9 @@ check('and finds its account', !!enrolled.account && (await pc.textContent('#cha
 const pageC = await C.ctx.newPage()
 const run9 = exttest(C, pageC, `${BASE}/?r=9#exttest=${encodeURIComponent('from an ML-DSA-44 key')}`)
 await C.answer(true)
-await C.answer(true)
+const sign9 = await C.answer(true)
 const log9 = await run9
+check('ML-DSA-44 signs the text with the SHA-256 digest (64 hex)', /\n[0-9a-f]{64}(?![0-9a-f])/.test(sign9.body))
 check('ML-DSA-44 key still signs through pqauth (scheme 1)', log9.includes('EXTTEST OK') && log9.includes('1 hello(s)'), log9.split('\n')[1])
 
 // 10. the key kept in the browser, without the extension: ML-DSA-65 for a new key, ML-DSA-44 for an older account

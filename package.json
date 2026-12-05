@@ -9,6 +9,7 @@
     "build": "node scripts/build.mjs",
     "check": "tsc -p .",
     "test:core": "node scripts/build.mjs && node test/dist/core-test.mjs",
+    "test:chain": "node scripts/build.mjs && node test/dist/chain-test.mjs",
     "test:e2e": "node scripts/build.mjs && node test/e2e.mjs"
   },
   "dependencies": {

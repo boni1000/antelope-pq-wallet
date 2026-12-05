@@ -32,6 +32,7 @@ When a chain adds ML-DSA as a native key type, the same keys can sign transactio
 - **Why ML-DSA-65.** It is NIST category 3, the lowest level that Germany's BSI (TR-02102-1) recommends; ANSSI also prefers level 3 or 5. A key is 1,952 bytes and a signature 3,309 bytes (ML-DSA-44: 1,312 and 2,420).
 - **Keys from the first version.** Wallets made before ML-DSA-65 used ML-DSA-44 ("ml-dsa-44/*i*"), and they keep it. Restoring a phrase looks for an account with its ML-DSA-44 key first and keeps ML-DSA-44 if it finds one. The key kept in the page (browser plugin) also logs in with its ML-DSA-44 key if only that key has an account.
 - **pqauth schemes.** 1 = ML-DSA-44, 3 = ML-DSA-65 (both pure ML-DSA, empty context, over the signed text); 2 = ML-DSA-87 as the QRL Web3 Wallet signs.
+- **What is signed.** A readable text: "Alcor Chain post-quantum actions", "Sign only in an app you trust", then the hex digest of chain id, contract, account, nonce, expiry and actions. ML-DSA-65 keys sign a SHA-512 digest; ML-DSA-44 and QRL keys a SHA-256 digest. A signature over a digest is only as strong as the digest's collision resistance, and SHA-256 gives NIST category 2: enough for ML-DSA-44, but it would hold ML-DSA-65 below its category 3. (The QRL wallet hashes the text again with keccak-256, which caps it at category 2 whatever digest the text carries.) Wallet and contract both take the digest from the scheme the account registered.
 - **At rest.** The phrase is encrypted with your password: scrypt (N = 2¹⁵, r = 8, p = 1) gives an AES-256-GCM key. Only the sealed vault is written to storage.
 - **Unlocked.** The unlocked seed lives only in the background worker's memory (`storage.session`, never written to disk). It locks after 15 idle minutes.
 - **Signing.** A page sends the whole payload: chain, account, nonce, expiry and actions. The wallet then:
@@ -54,6 +55,7 @@ The end-to-end test and the example need a dev chain with `pqauth`, `pqecho`, th
 ```bash
 node example/serve.mjs   # http://localhost:28952
 npm run test:e2e         # Playwright opens Chromium with the extension
+npm run test:chain       # Node: each key level is accepted only with its own digest
 ```
 
 ## Browsers

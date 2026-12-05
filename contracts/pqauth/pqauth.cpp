@@ -7,10 +7,11 @@
 //
 // What is signed: a readable text, in the style of the Alcor Chain transaction text,
 //    "Alcor Chain post-quantum actions\nSign only in an app you trust\n" + hex(digest)
-// digest = sha256(pack(chain_id, contract, account, nonce, expiration, actions)).
+// digest = sha256(pack(chain_id, contract, account, nonce, expiration, actions)), or sha512 of the same for scheme 3:
+// the digest's collision resistance caps the signature's level, and SHA-256 gives only NIST category 2.
 // Schemes:
-//    1  ML-DSA-44 (FIPS 204), empty context, over the text itself (a browser key, e.g. @noble/post-quantum)
-//    3  ML-DSA-65, the same way (the wallet's default key)
+//    1  ML-DSA-44 (FIPS 204), empty context, over the text itself (a browser key, e.g. @noble/post-quantum); SHA-256
+//    3  ML-DSA-65, the same way, with the SHA-512 digest (the wallet's default key; category 3 end to end)
 //    2  ML-DSA-87 as the QRL Web3 Wallet's personal_sign: context "ZOND", over
 //       keccak256("\x19QRL Signed Message:\n" + decimal length + text)
 #include <eosio/action.hpp>
@@ -113,11 +114,13 @@ class [[eosio::contract("pqauth")]] pqauth : public contract {
       config_t cfg(get_self(), get_self().value);
       check(cfg.exists(), "contract not initialised");
       const auto packed = pack(std::make_tuple(cfg.get().chain_id, get_self(), account, nonce, expiration, actions));
-      const auto digest = sha256(packed.data(), packed.size()).extract_as_byte_array();
-
       static const char hexd[] = "0123456789abcdef";
       std::string text = "Alcor Chain post-quantum actions\nSign only in an app you trust\n";
-      for (uint8_t b : digest) { text += hexd[b >> 4]; text += hexd[b & 15]; }
+      const auto add_hex = [&](const auto& digest) {
+         for (uint8_t b : digest) { text += hexd[b >> 4]; text += hexd[b & 15]; }
+      };
+      if (k.scheme == MLDSA65) add_hex(sha512(packed.data(), packed.size()).extract_as_byte_array());
+      else add_hex(sha256(packed.data(), packed.size()).extract_as_byte_array());
 
       int r = -1;
       if (k.scheme == MLDSA44) {

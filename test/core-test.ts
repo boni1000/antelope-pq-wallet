@@ -3,6 +3,7 @@ import {
   accountKeys,
   accountSeed,
   checkPayload,
+  digestOfScheme,
   keysFromSeed,
   levelOfPublicKey,
   schemeOfLevel,
@@ -57,8 +58,9 @@ check('one 32-byte seed, two unrelated keys', keyFingerprint(keysFromSeed(new Ui
 
 // vault
 const sealed = await sealVault({ mnemonic: m, accounts: [0] }, 'correct horse 1')
-const json = JSON.stringify(sealed)
-check('sealed vault does not contain the phrase', !m.split(' ').some((w) => w.length > 4 && json.includes(w)))
+// only the variable parts: the field names are fixed, and "version" is itself a BIP-39 word
+const stored = sealed.ct + sealed.kdf.salt + sealed.cipher.iv
+check('sealed vault does not contain the phrase', !m.split(' ').some((w) => w.length > 4 && stored.includes(w)))
 check('vault opens with the password', (await openVault(sealed, 'correct horse 1')).mnemonic === m)
 check('wrong password is refused', await throws(() => openVault(sealed, 'correct horse 2'), 'Wrong password'))
 check('short password is refused', await throws(() => sealVault({ mnemonic: m, accounts: [0] }, 'short'), 'at least 8'))
@@ -73,18 +75,22 @@ const payload: PqPayload = {
   expiration: '2026-12-04T12:00:00',
   actions: [{ account: 'pqecho', name: 'hello', authorization: [{ actor: 'pqabcdefgh', permission: 'pq' }], data: '00' }],
 }
-const text = payloadSigningText(payload)
-check('signing text = prefix + 64 hex', text.startsWith(PQ_SIGNING_PREFIX) && /^[0-9a-f]{64}$/.test(text.slice(PQ_SIGNING_PREFIX.length)))
-check('another nonce gives another text', payloadSigningText({ ...payload, nonce: 4 }) !== text)
-check('another chain gives another text', payloadSigningText({ ...payload, chainId: 'a'.repeat(64) }) !== text)
+const text = payloadSigningText(payload, 3) // ML-DSA-65: SHA-512 digest
+const text44 = payloadSigningText(payload, 1) // ML-DSA-44: SHA-256 digest
+check('ML-DSA-65 text = prefix + 128 hex (SHA-512)', digestOfScheme(3) === 'sha512' && text.startsWith(PQ_SIGNING_PREFIX) && /^[0-9a-f]{128}$/.test(text.slice(PQ_SIGNING_PREFIX.length)))
+check('ML-DSA-44 and QRL texts = prefix + 64 hex (SHA-256, unchanged)', digestOfScheme(1) === 'sha256' && digestOfScheme(2) === 'sha256' && /^[0-9a-f]{64}$/.test(text44.slice(PQ_SIGNING_PREFIX.length)) && payloadSigningText(payload, 2) === text44)
+check('an unknown scheme is refused', await throws(() => payloadSigningText(payload, 4), 'unknown pqauth scheme'))
+check('another nonce gives another text', payloadSigningText({ ...payload, nonce: 4 }, 3) !== text && payloadSigningText({ ...payload, nonce: 4 }, 1) !== text44)
+check('another chain gives another text', payloadSigningText({ ...payload, chainId: 'a'.repeat(64) }, 3) !== text)
 const sig = signText(k0, text)
 check('signature verifies with the key', verifyText(k0.publicKey, text, sig))
 check('signature does not verify with another key', !verifyText(k1.publicKey, text, sig))
-check('signature does not verify on another text', !verifyText(k0.publicKey, payloadSigningText({ ...payload, nonce: 4 }), sig))
+check('signature does not verify on another text', !verifyText(k0.publicKey, payloadSigningText({ ...payload, nonce: 4 }, 3), sig))
 check('ML-DSA-65 signature is 3,309 bytes', sig.length === 3309)
-const sig44 = signText(old0, text)
-check('ML-DSA-44 signature (2,420 bytes) verifies with its key', sig44.length === 2420 && verifyText(old0.publicKey, text, sig44))
-check('a signature of one level does not pass as the other', !verifyText(old0.publicKey, text, sig) && !verifyText(k0.publicKey, text, sig44))
+check('an ML-DSA-65 signature over the SHA-256 text does not pass for the SHA-512 one', !verifyText(k0.publicKey, text, signText(k0, text44)))
+const sig44 = signText(old0, text44)
+check('ML-DSA-44 signature (2,420 bytes) verifies with its key', sig44.length === 2420 && verifyText(old0.publicKey, text44, sig44))
+check('a signature of one level does not pass as the other', !verifyText(old0.publicKey, text44, signText(k0, text44)) && !verifyText(k0.publicKey, text44, sig44))
 check('signing is hedged (two signatures differ)', keyFingerprint(signText(k0, text)) !== keyFingerprint(sig))
 
 // payload checks

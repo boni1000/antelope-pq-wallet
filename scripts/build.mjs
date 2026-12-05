@@ -1,4 +1,4 @@
-// Build the extension (dist/extension, load it unpacked), the example page and the core test.
+// Build the extension (dist/extension, load it unpacked), the example page and the Node tests.
 import { build } from 'esbuild'
 import { cpSync, mkdirSync, rmSync } from 'node:fs'
 
@@ -24,8 +24,9 @@ await build({
 })
 await build({ ...browser, entryPoints: [r('example/main.ts')], outfile: r('example/dist/main.js'), format: 'esm', target: 'es2022', sourcemap: true })
 await build({
-  entryPoints: [r('test/core-test.ts')],
-  outfile: r('test/dist/core-test.mjs'),
+  entryPoints: { 'core-test': r('test/core-test.ts'), 'chain-test': r('test/chain-test.ts') },
+  outdir: r('test/dist'),
+  outExtension: { '.js': '.mjs' },
   bundle: true,
   platform: 'node',
   format: 'esm',
@@ -33,4 +34,4 @@ await build({
   banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
   logLevel: 'warning',
 })
-console.log('built dist/extension, example/dist/main.js, test/dist/core-test.mjs')
+console.log('built dist/extension, example/dist/main.js, test/dist/core-test.mjs, test/dist/chain-test.mjs')

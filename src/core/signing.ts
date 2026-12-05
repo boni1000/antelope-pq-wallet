@@ -1,6 +1,6 @@
 // What a post-quantum signature covers, exactly as the pqauth contract rebuilds it.
 import { Action, Checksum256, Name, Serializer, TimePointSec, UInt64, type ActionType, type Checksum256Type, type NameType } from '@wharfkit/antelope'
-import { sha256 } from '@noble/hashes/sha2.js'
+import { sha256, sha512 } from '@noble/hashes/sha2.js'
 import { bytesToHex, concatBytes } from '@noble/hashes/utils.js'
 
 /** First lines of the signed text. */
@@ -30,7 +30,17 @@ export interface PqPayload {
 }
 
 /**
- * prefix + hex(sha256(chain id ‖ contract ‖ account ‖ nonce ‖ expiration ‖ actions)), Antelope binary encoding.
+ * The digest in a scheme's text. SHA-512 for ML-DSA-65 (scheme 3): a SHA-256 digest would cap any signature over it
+ * at NIST category 2 (SHA-256 collisions). SHA-256 for ML-DSA-44, which is category 2 anyway, and for the QRL
+ * scheme, whose keccak-256 of the text caps it at category 2 whatever digest the text carries.
+ */
+export function digestOfScheme(scheme: number): 'sha256' | 'sha512' {
+  return scheme === SCHEME_MLDSA65 ? 'sha512' : 'sha256'
+}
+
+/**
+ * prefix + hex(digest(chain id ‖ contract ‖ account ‖ nonce ‖ expiration ‖ actions)), Antelope binary encoding.
+ * The digest is the one the account's registered scheme uses (digestOfScheme).
  */
 export function pqSigningText(
   chainId: Checksum256Type,
@@ -38,11 +48,13 @@ export function pqSigningText(
   account: NameType,
   nonce: number | UInt64,
   expiration: TimePointSec | string,
-  actions: (Action | ActionType)[]
+  actions: (Action | ActionType)[],
+  scheme: number
 ): string {
   if (actions.length < 1 || actions.length > 8) throw new Error('pqauth takes 1 to 8 actions')
+  if (![SCHEME_MLDSA44, SCHEME_QRL_MLDSA87, SCHEME_MLDSA65].includes(scheme)) throw new Error('unknown pqauth scheme')
   const acts = actions.map((a) => Action.from(a))
-  const digest = sha256(
+  const digest = (digestOfScheme(scheme) === 'sha512' ? sha512 : sha256)(
     concatBytes(
       Checksum256.from(chainId).array,
       Serializer.encode({ object: Name.from(contract) }).array,
@@ -56,10 +68,10 @@ export function pqSigningText(
   return PQ_SIGNING_PREFIX + bytesToHex(digest)
 }
 
-/** The same text from a payload, after checking its shape. */
-export function payloadSigningText(p: PqPayload): string {
+/** The same text from a payload, after checking its shape. `scheme`: the account's registered pqauth scheme. */
+export function payloadSigningText(p: PqPayload, scheme: number): string {
   checkPayload(p)
-  return pqSigningText(p.chainId, p.contract, p.account, p.nonce, p.expiration, p.actions)
+  return pqSigningText(p.chainId, p.contract, p.account, p.nonce, p.expiration, p.actions, scheme)
 }
 
 export function checkPayload(p: PqPayload): void {

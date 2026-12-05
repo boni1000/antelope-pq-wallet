@@ -224,7 +224,10 @@ async function rpc(origin: string, method: string, params: unknown[]): Promise<u
         }
       })
     )
-    const text = payloadSigningText(payload)
+    // The text carries the digest of the account's registered scheme (SHA-512 for ML-DSA-65)
+    const registered = await keyRow(n, payload.account)
+    if (!registered) throw new Error(`${payload.account} has no post-quantum key on ${n.name}`)
+    const text = payloadSigningText(payload, Number(registered.scheme))
     const s0 = await getUnlocked()
     await askUser({
       id: crypto.randomUUID(), kind: 'sign', origin, locked: !s0, network: n.name, account: `${payload.account}@${n.permission}`,
@@ -234,7 +237,7 @@ async function rpc(origin: string, method: string, params: unknown[]): Promise<u
     if (!s) throw new Error('The wallet is locked')
     const keys = keysOf(s)
     const row = await keyRow(n, payload.account)
-    if (!row || row.scheme !== schemeOfLevel(keys.level) || row.pubkey.toLowerCase() !== hex(keys.publicKey)) {
+    if (!row || Number(row.scheme) !== Number(registered.scheme) || row.scheme !== schemeOfLevel(keys.level) || row.pubkey.toLowerCase() !== hex(keys.publicKey)) {
       throw new Error(`${payload.account} is not registered with this wallet's key on ${n.name}`)
     }
     return { signature: hex(signText(keys, text)), publicKey: hex(keys.publicKey) }

@@ -1,5 +1,5 @@
-export { NoPqAccount, PqWalletPlugin, actionJson, findAccount, nonceOf, type PqPluginOptions } from './common.js'
+export { NoPqAccount, PqWalletPlugin, actionJson, findAccount, keyOf, nonceOf, type PqPluginOptions } from './common.js'
 export { IndexedDbKeyStore, MemoryKeyStore, WalletPluginPqBrowser, type PqKeyStore, type WalletPluginPqBrowserOptions } from './browser.js'
 export { QRL_RDNS, WalletPluginPqQrl, discoverQrlWallet, qrlMessageHash, verifyQrlSignature, type Eip1193Provider, type WalletPluginPqQrlOptions } from './qrl.js'
 export { WalletPluginPqExtension, discoverPqExtension, type Eip1193Like, type WalletPluginPqExtensionOptions } from './extension.js'
-export { PQ_SIGNING_PREFIX, SCHEME_MLDSA44, SCHEME_MLDSA65, SCHEME_QRL_MLDSA87, keyFingerprint, payloadSigningText, pqSigningText, type ActionJson, type PqPayload } from '../core/signing.js'
+export { PQ_SIGNING_PREFIX, SCHEME_MLDSA44, SCHEME_MLDSA65, SCHEME_QRL_MLDSA87, digestOfScheme, keyFingerprint, payloadSigningText, pqSigningText, type ActionJson, type PqPayload } from '../core/signing.js'

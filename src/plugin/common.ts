@@ -61,12 +61,17 @@ export async function findAccount(client: APIClient, contract: NameType, publicK
   return row && row.pubkey.toLowerCase() === bytesToHex(publicKey) ? Name.from(row.account) : undefined
 }
 
-/** The next nonce pqauth expects from the account, or undefined if it has no key. */
-export async function nonceOf(client: APIClient, contract: NameType, account: NameType): Promise<number | undefined> {
+/** The account's key in pqauth: its scheme and the next nonce pqauth expects; undefined if it has no key. */
+export async function keyOf(client: APIClient, contract: NameType, account: NameType): Promise<{ scheme: number; nonce: number } | undefined> {
   const name = Name.from(account)
   const res = await client.v1.chain.get_table_rows({ code: contract, scope: contract, table: 'keys', lower_bound: name, upper_bound: name, limit: 1 })
   const row = res.rows[0] as KeyRow | undefined
-  return row ? Number(row.nonce) : undefined
+  return row && String(row.account) === String(name) ? { scheme: Number(row.scheme), nonce: Number(row.nonce) } : undefined
+}
+
+/** The next nonce pqauth expects from the account, or undefined if it has no key. */
+export async function nonceOf(client: APIClient, contract: NameType, account: NameType): Promise<number | undefined> {
+  return (await keyOf(client, contract, account))?.nonce
 }
 
 export function actionJson(a: Action): ActionJson {
@@ -126,8 +131,9 @@ export abstract class PqWalletPlugin extends AbstractWalletPlugin implements Wal
         throw new Error(`pqauth runs only actions authorized as ${level}; ${a.account}::${a.name} asks for ${a.authorization.join(', ')}`)
       }
     }
-    const nonce = await nonceOf(context.client, this.pq.contract, account)
-    if (nonce === undefined) throw new Error(`${account} has no post-quantum key in ${this.pq.contract}`)
+    const key = await keyOf(context.client, this.pq.contract, account)
+    if (!key) throw new Error(`${account} has no post-quantum key in ${this.pq.contract}`)
+    const nonce = key.nonce
 
     const payload: PqPayload = {
       chainId: String(context.chain.id),
@@ -137,7 +143,7 @@ export abstract class PqWalletPlugin extends AbstractWalletPlugin implements Wal
       expiration: String(tx.expiration),
       actions: tx.actions.map(actionJson),
     }
-    const text = payloadSigningText(payload)
+    const text = payloadSigningText(payload, key.scheme)
     const signature = await this.signPayload(payload, text)
     const out = await cosign(this.pq.relayer, {
       account: payload.account, nonce, expiration: payload.expiration, actions: payload.actions, sig: bytesToHex(signature),
