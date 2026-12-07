@@ -2,6 +2,8 @@
 //   /v1/*      -> nodeos   (CHAIN,  default http://127.0.0.1:28888)
 //   /relay/*   -> relayer  (RELAY,  default http://127.0.0.1:28950)
 //   /faucet/*  -> faucet   (FAUCET, default http://127.0.0.1:28951)
+//   /scpdx/v1/* -> SCPDx chain API (SCPDX, default https://scpdx.blockchain2.uni-plovdiv.net), for transfer.html:
+//                  that endpoint sends Access-Control-Allow-Origin twice, which browsers refuse, so pages go through here
 // Listens on 127.0.0.1:28952 (PORT). With the dev chain on another machine, forward its ports first, e.g.
 //   ssh -N -L 28888:127.0.0.1:28888 -L 28950:127.0.0.1:28950 -L 28951:127.0.0.1:28951 devhost
 import http from 'node:http';
@@ -14,6 +16,7 @@ const ROUTES = [
    ['/v1/', (process.env.CHAIN || 'http://127.0.0.1:28888') + '/v1/'],
    ['/relay/', (process.env.RELAY || 'http://127.0.0.1:28950') + '/'],
    ['/faucet/', (process.env.FAUCET || 'http://127.0.0.1:28951') + '/'],
+   ['/scpdx/v1/', (process.env.SCPDX || 'https://scpdx.blockchain2.uni-plovdiv.net') + '/v1/'],
 ];
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.map': 'application/json', '.css': 'text/css' };
 

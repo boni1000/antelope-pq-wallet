@@ -23,6 +23,7 @@ await build({
   target: ['chrome110', 'safari16.4', 'firefox115'],
 })
 await build({ ...browser, entryPoints: [r('example/main.ts')], outfile: r('example/dist/main.js'), format: 'esm', target: 'es2022', sourcemap: true })
+await build({ ...browser, entryPoints: [r('example/transfer.ts')], outfile: r('example/dist/transfer.js'), format: 'esm', target: 'es2022', sourcemap: true })
 await build({
   entryPoints: { 'core-test': r('test/core-test.ts'), 'chain-test': r('test/chain-test.ts') },
   outdir: r('test/dist'),
@@ -34,4 +35,4 @@ await build({
   banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
   logLevel: 'warning',
 })
-console.log('built dist/extension, example/dist/main.js, test/dist/core-test.mjs, test/dist/chain-test.mjs')
+console.log('built dist/extension, example/dist/main.js, example/dist/transfer.js, test/dist/core-test.mjs, test/dist/chain-test.mjs')

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Post-quantum transfers</title>
+  <style>
+    :root { color-scheme: light dark; --bg: light-dark(#f6f7f9, #12161d); --card: light-dark(#fff, #1a2029); --ink: light-dark(#1b2230, #e3e7ee);
+            --muted: light-dark(#5a6475, #9aa4b4); --line: light-dark(#d9dee6, #2d3542); --accent: light-dark(#1f3f8f, #8fa8f0); }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 system-ui, sans-serif; padding: 32px 16px; }
+    main { max-width: 720px; margin: 0 auto; display: grid; gap: 20px; }
+    h1 { margin: 0; font-size: 28px; line-height: 1.15; }
+    p { margin: 0; color: var(--muted); }
+    section { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 18px; display: grid; gap: 12px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    label { display: grid; gap: 4px; font-size: 14px; color: var(--muted); flex: 1; min-width: 160px; }
+    button { font: inherit; padding: 10px 16px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; min-height: 44px; }
+    button.alt { background: transparent; color: var(--accent); }
+    button:disabled { opacity: .45; cursor: default; }
+    input, select { font: inherit; font-size: 16px; padding: 9px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+    dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; }
+    dt { color: var(--muted); }
+    dd { margin: 0; }
+    pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: 14px/1.5 ui-monospace, Menlo, monospace; background: var(--bg); border-radius: 6px; padding: 12px; min-height: 3em; }
+    .mono { font-family: ui-monospace, Menlo, monospace; font-size: 14px; }
+  </style>
+</head>
+<body>
+<main>
+  <header style="display:grid;gap:6px">
+    <h1>Post-quantum transfers</h1>
+    <p>Send tokens from an account whose <span class="mono">pq</span> permission belongs to <span class="mono">pqauth</span>. The Antelope PQ Wallet signs with ML-DSA; the contract checks it and the relayer pays.</p>
+  </header>
+  <section>
+    <div class="row">
+      <label>Chain<select id="chain"></select></label>
+    </div>
+    <p id="chain-info" class="mono"></p>
+    <div class="row"><button id="login">Log in with the PQ wallet</button><button id="logout" class="alt" disabled>Log out</button></div>
+    <dl>
+      <dt>Account</dt><dd id="who" class="mono">not logged in</dd>
+      <dt>Balance</dt><dd id="balance" class="mono">–</dd>
+      <dt>pqauth nonce</dt><dd id="nonce" class="mono">–</dd>
+    </dl>
+  </section>
+  <section>
+    <div class="row">
+      <label>To<input id="to" value="scpdx" autocomplete="off" spellcheck="false"></label>
+      <label>Amount (<span id="symbol"></span>)<input id="amount" value="0.1000" inputmode="decimal"></label>
+    </div>
+    <div class="row"><label>Memo<input id="memo" value="sent with a post-quantum key"></label></div>
+    <div class="row"><button id="send" disabled>Send</button></div>
+  </section>
+  <pre id="log" aria-live="polite">Loading…</pre>
+</main>
+<script type="module" src="dist/transfer.js"></script>
+</body>
+</html>

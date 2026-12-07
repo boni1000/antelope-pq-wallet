@@ -69,6 +69,8 @@ npm run test:chain       # Node: each key level only with its own digest; the K1
 
 Only the dev chain has a faucet. On the other two, an account needs its `pq` permission given to `tvpqauth1111@eosio.code` and the wallet's public key registered with `regkey`. The relayers there are expected on this machine: run `tools/relayer.mjs` (`API`, `RELAYER`, `CONTRACT=tvpqauth1111`, `KEYFILE`, `PORT`), or forward the operator's with `ssh -N -L 28960:127.0.0.1:28960 -L 28961:127.0.0.1:28961 <host>`.
 
+`example/transfer.html` sends tokens from such an account on either chain: run `node example/serve.mjs` and open `http://localhost:28952/transfer.html`. The SCPDx API goes through `serve.mjs`, because that endpoint sends its CORS header twice and browsers refuse it.
+
 ## Browsers
 
 - Chrome, Edge and Brave (Manifest V3).
