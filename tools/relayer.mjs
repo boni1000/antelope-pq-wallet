@@ -44,8 +44,13 @@ async function handle(path, p) {
             net_bytes: r.processed.receipt.net_usage_words * 8, block: r.processed.block_num };
 }
 
+// CORS: dApp pages post to /cosign from their own origin. Any origin may ask; the relayer only wraps payloads the
+// account's key has signed, so the origin is not what protects it.
+const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'POST', 'access-control-allow-headers': 'content-type' };
+
 http.createServer(async (req, res) => {
-   const reply = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+   const reply = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json', ...CORS }); res.end(JSON.stringify(obj)); };
+   if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end(); }
    if (req.method !== 'POST' || !['/exec', '/cosign'].includes(req.url)) return reply(404, { error: 'POST /exec or /cosign' });
    let body = '';
    for await (const c of req) { body += c; if (body.length > 65536) return reply(413, { error: 'too large' }); }

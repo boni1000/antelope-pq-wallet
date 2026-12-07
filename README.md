@@ -59,11 +59,34 @@ npm run test:e2e         # Playwright opens Chromium with the extension
 npm run test:chain       # Node: each key level only with its own digest; the K1 hybrid
 ```
 
+## Networks
+
+| Network | Chain API | Relayer | pqauth contract |
+|---|---|---|---|
+| Dev chain | `http://localhost:28952` (`example/serve.mjs`) | `localhost:28952/relay` | `pqauth` |
+| Alcor testnet | `https://api.acc.alcor.exchange` | `localhost:28960` | `tvpqauth1111` |
+| SCPDx | `https://scpdx.blockchain2.uni-plovdiv.net` | `localhost:28961` | `tvpqauth1111` |
+
+Only the dev chain has a faucet. On the other two, an account needs its `pq` permission given to `tvpqauth1111@eosio.code` and the wallet's public key registered with `regkey`. The relayers there are expected on this machine: run `tools/relayer.mjs` (`API`, `RELAYER`, `CONTRACT=tvpqauth1111`, `KEYFILE`, `PORT`), or forward the operator's with `ssh -N -L 28960:127.0.0.1:28960 -L 28961:127.0.0.1:28961 <host>`.
+
 ## Browsers
 
 - Chrome, Edge and Brave (Manifest V3).
 - Safari (macOS and iOS) through Apple's `safari-web-extension-converter`; the code uses only standard extension APIs for that reason.
 - Firefox is planned.
+
+### Safari on macOS
+
+The Safari build is a small Mac app that carries the extension. It is signed only for this Mac, so Safari must be told to accept unsigned extensions.
+
+1. Build it (needs Xcode): `npm run build && scripts/safari.sh`. The app is `safari/build/Build/Products/Debug/Antelope PQ Wallet.app`.
+2. In Safari: **Settings → Advanced**, tick **Show features for web developers**.
+3. **Settings → Developer**, tick **Allow unsigned extensions** and enter your Mac password. Safari clears this every time it quits, so repeat this step after each restart.
+4. Open the app once (double-click it, or `open "safari/build/Build/Products/Debug/Antelope PQ Wallet.app"`) and choose **Quit and Open Safari Settings**.
+5. **Settings → Extensions**: tick **Antelope PQ Wallet**. Under **Edit Websites…** allow it on the sites you use, or set **Other websites** to **Allow**.
+6. The wallet's icon is next to the address bar. If it is not, use **View → Customize Toolbar**.
+
+After every rebuild, repeat step 4 if Safari no longer lists the extension.
 
 ## License
 

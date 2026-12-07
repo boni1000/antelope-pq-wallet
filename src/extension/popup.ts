@@ -66,6 +66,9 @@ async function refresh() {
 
 async function showChainAccount() {
   $('chain-account').textContent = '…'
+  // Only networks with a faucet can create an account from here
+  const net = state.networks.find((n) => n.id === $<HTMLSelectElement>('network').value)
+  $('btn-faucet').classList.toggle('hidden', !net?.faucet)
   try {
     const r = await call<{ account: string | null; hybrid: boolean }>({ kind: 'chainAccount', network: $<HTMLSelectElement>('network').value })
     $('chain-account').textContent = r.account ?? 'none yet'

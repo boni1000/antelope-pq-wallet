@@ -30,7 +30,11 @@ export interface Network {
   permission: string
 }
 
-/** Built-in networks. The dev chain is reached through one local port (example/serve.mjs). */
+/**
+ * Built-in networks. The dev chain is reached through one local port (example/serve.mjs). The relayers of the Alcor
+ * testnet and SCPDx listen on 127.0.0.1 of their host; forward them to this machine first, e.g.
+ *   ssh -N -L 28960:127.0.0.1:28960 -L 28961:127.0.0.1:28961 relayhost
+ */
 export const NETWORKS: Network[] = [
   {
     id: 'dev',
@@ -39,6 +43,22 @@ export const NETWORKS: Network[] = [
     relayer: 'http://localhost:28952/relay',
     faucet: 'http://localhost:28952/faucet',
     contract: 'pqauth',
+    permission: 'pq',
+  },
+  {
+    id: 'alcor-testnet',
+    name: 'Alcor testnet',
+    api: 'https://api.acc.alcor.exchange',
+    relayer: 'http://localhost:28960',
+    contract: 'tvpqauth1111',
+    permission: 'pq',
+  },
+  {
+    id: 'scpdx',
+    name: 'SCPDx',
+    api: 'https://scpdx.blockchain2.uni-plovdiv.net',
+    relayer: 'http://localhost:28961',
+    contract: 'tvpqauth1111',
     permission: 'pq',
   },
 ]
