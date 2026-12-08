@@ -76,8 +76,43 @@ function walletAccount(s: Unlocked): WalletAccount {
   }
 }
 
+// ---------- vault, with a native copy in Safari ----------
+// Safari can clear an unsigned extension's storage.local when the extension is turned off and on (after every Safari
+// restart). The Safari app keeps a copy of the sealed vault in its own container (safari-native/); the wallet reads
+// it back when storage.local is empty. Other browsers have no native side, and these calls do nothing there.
+type NativeSend = (application: string, message: object) => Promise<Record<string, unknown>>
+const nativeSend = (ext.runtime as unknown as { sendNativeMessage?: NativeSend }).sendNativeMessage
+async function native(message: object): Promise<Record<string, unknown> | undefined> {
+  if (!nativeSend) return undefined
+  try {
+    const r = await Promise.race([
+      nativeSend.call(ext.runtime, 'io.github.boni1000.antelope-pq-wallet', message),
+      new Promise<undefined>((ok) => setTimeout(() => ok(undefined), 3000)),
+    ])
+    return r && !r.error ? r : undefined
+  } catch {
+    return undefined // no native side
+  }
+}
+let nativeChecked = false
+
 async function getVault(): Promise<SealedVault | undefined> {
-  return (await ext.storage.local.get('vault')).vault as SealedVault | undefined
+  let v = (await ext.storage.local.get('vault')).vault as SealedVault | undefined
+  if (nativeChecked) return v
+  const r = await native({ cmd: 'load' })
+  const saved = r?.vault as SealedVault | null | undefined
+  if (!v && saved) {
+    v = saved
+    await ext.storage.local.set({ vault: v })
+  } else if (v && saved === null) {
+    await native({ cmd: 'save', vault: v }) // wallet made before the native copy existed
+  }
+  nativeChecked = !nativeSend || !!r // ask again later if the native side did not answer
+  return v
+}
+async function saveVault(v: SealedVault) {
+  await ext.storage.local.set({ vault: v })
+  await native({ cmd: 'save', vault: v })
 }
 async function connected(): Promise<Record<string, true>> {
   return ((await ext.storage.local.get('connected')).connected as Record<string, true>) ?? {}
@@ -319,7 +354,7 @@ async function control(msg: Record<string, unknown>): Promise<unknown> {
       if (!isValidMnemonic(mnemonic)) throw new Error('Not a valid 24-word recovery phrase')
       if (await getVault()) throw new Error('A wallet already exists')
       const level = await levelForPhrase(mnemonic)
-      await ext.storage.local.set({ vault: await sealVault({ mnemonic, accounts: [0], level }, String(msg.password)) })
+      await saveVault(await sealVault({ mnemonic, accounts: [0], level }, String(msg.password)))
       await unlock(String(msg.password))
       return {}
     }

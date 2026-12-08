@@ -90,6 +90,8 @@ The Safari build is a small Mac app that carries the extension. It is signed onl
 
 After every rebuild, repeat step 4 if Safari no longer lists the extension.
 
+Safari may clear an unsigned extension's storage when it turns the extension off and on again, so the app keeps a copy of the encrypted wallet in its own container (`~/Library/Containers/io.github.boni1000.antelope-pq-wallet.Extension/Data/Library/Application Support/AntelopePQWallet/`). After a restart the wallet reads it back and asks only for the password, not the recovery phrase. The copy is the same password-encrypted vault the extension stores; the native code is in [safari-native/](safari-native/).
+
 ## License
 
 MIT, see [LICENSE](LICENSE). ML-DSA verification in the contract uses [mldsa-native](https://github.com/pq-code-package/mldsa-native) (Apache-2.0 OR ISC OR MIT); in JavaScript, [@noble/post-quantum](https://github.com/paulmillr/noble-post-quantum) (MIT).
