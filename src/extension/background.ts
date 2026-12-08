@@ -114,6 +114,27 @@ async function saveVault(v: SealedVault) {
   await ext.storage.local.set({ vault: v })
   await native({ cmd: 'save', vault: v })
 }
+// ---------- Touch ID (Safari only): the native side keeps the password in the keychain behind a fingerprint ----------
+async function bioStatus(): Promise<{ available: boolean; on: boolean }> {
+  const r = await native({ cmd: 'bioStatus' })
+  return { available: !!r?.available, on: !!r?.on }
+}
+/** Native call that reports its error instead of hiding it (Touch ID cancelled, fingerprints changed, ...). */
+async function nativeOrThrow(message: object, ms = 60_000): Promise<Record<string, unknown>> {
+  if (!nativeSend) throw new Error('Touch ID needs the Safari app')
+  const r = await Promise.race([
+    nativeSend.call(ext.runtime, 'io.github.boni1000.antelope-pq-wallet', message),
+    new Promise<undefined>((ok) => setTimeout(() => ok(undefined), ms)),
+  ])
+  if (!r) throw new Error('Touch ID did not answer')
+  if (r.error) throw new Error(String(r.error))
+  return r
+}
+async function bioUnlock() {
+  const { password } = await nativeOrThrow({ cmd: 'bioUnlock' })
+  await unlock(String(password))
+}
+
 async function connected(): Promise<Record<string, true>> {
   return ((await ext.storage.local.get('connected')).connected as Record<string, true>) ?? {}
 }
@@ -345,7 +366,10 @@ async function control(msg: Record<string, unknown>): Promise<unknown> {
   switch (msg.kind) {
     case 'state': {
       const s = await getUnlocked()
-      return { hasVault: !!(await getVault()), unlocked: !!s, account: s ? walletAccount(s) : undefined, connected: Object.keys(await connected()), networks: NETWORKS }
+      return {
+        hasVault: !!(await getVault()), unlocked: !!s, account: s ? walletAccount(s) : undefined,
+        connected: Object.keys(await connected()), networks: NETWORKS, touchId: await bioStatus(),
+      }
     }
     case 'newMnemonic':
       return { mnemonic: newMnemonic() }
@@ -363,6 +387,20 @@ async function control(msg: Record<string, unknown>): Promise<unknown> {
       return {}
     case 'lock':
       await lock()
+      return {}
+    case 'touchIdUnlock':
+      await bioUnlock()
+      return {}
+    case 'touchIdOn': {
+      // the password must open the vault before it is kept
+      const v = await getVault()
+      if (!v) throw new Error('No wallet yet')
+      await openVault(v, String(msg.password))
+      await nativeOrThrow({ cmd: 'bioSave', password: String(msg.password) })
+      return {}
+    }
+    case 'touchIdOff':
+      await nativeOrThrow({ cmd: 'bioDelete' })
       return {}
     case 'disconnect': {
       const c = await connected()
@@ -392,10 +430,11 @@ async function control(msg: Record<string, unknown>): Promise<unknown> {
     case 'getApproval': {
       const p = pending.get(String(msg.id))
       if (!p) throw new Error('This request is no longer waiting')
-      return { ...p.view, locked: !(await getUnlocked()) }
+      return { ...p.view, locked: !(await getUnlocked()), touchId: (await bioStatus()).on }
     }
     case 'resolveApproval': {
       if (msg.approve && msg.password) await unlock(String(msg.password))
+      else if (msg.approve && msg.touchId && !(await getUnlocked())) await bioUnlock()
       if (msg.approve && !(await getUnlocked())) throw new Error('Unlock first')
       settle(String(msg.id), !!msg.approve)
       return {}

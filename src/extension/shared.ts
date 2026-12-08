@@ -92,6 +92,8 @@ export interface ApprovalView {
   text?: string
   /** The account uses the hybrid: the K1 key signs as well */
   hybrid?: boolean
+  /** Touch ID can unlock the wallet (Safari app only) */
+  touchId?: boolean
 }
 
 export const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')

@@ -27,12 +27,14 @@ async function load() {
   const v = await call<ApprovalView>({ kind: 'getApproval', id })
   $('origin').textContent = v.origin
   $('pw-wrap').classList.toggle('hidden', !v.locked)
+  $('btn-approve-touchid').classList.toggle('hidden', !(v.locked && v.touchId))
   const body = $('body')
   if (v.kind === 'connect') {
     $('title').textContent = 'Connect to this site?'
     body.append(el('p', 'The site will see this wallet’s public key and can ask it to sign. Every signature needs your approval here.'))
     if (v.fingerprint) body.append(el('p', `Key ${v.fingerprint}`, 'mono'))
     $('btn-approve').textContent = 'Connect'
+    $('btn-approve-touchid').textContent = 'Connect with Touch ID'
   } else {
     $('title').textContent = 'Sign these actions?'
     const head = el('div', undefined, 'card')
@@ -50,21 +52,25 @@ async function load() {
     t.append(el('summary', 'Exact text that will be signed'), el('pre', v.text))
     body.append(t)
     $('btn-approve').textContent = 'Sign'
+    $('btn-approve-touchid').textContent = 'Sign with Touch ID'
   }
 }
 
-async function answer(approve: boolean) {
+const buttons = () => ['btn-approve', 'btn-approve-touchid', 'btn-reject'].map((b) => $<HTMLButtonElement>(b))
+async function answer(approve: boolean, touchId = false) {
   try {
-    $<HTMLButtonElement>('btn-approve').disabled = $<HTMLButtonElement>('btn-reject').disabled = true
-    await call({ kind: 'resolveApproval', id, approve, password: approve ? $<HTMLInputElement>('pw').value || undefined : undefined })
+    for (const b of buttons()) b.disabled = true
+    const password = approve && !touchId ? $<HTMLInputElement>('pw').value || undefined : undefined
+    await call({ kind: 'resolveApproval', id, approve, password, touchId: approve && touchId })
     window.close()
   } catch (e) {
-    $<HTMLButtonElement>('btn-approve').disabled = $<HTMLButtonElement>('btn-reject').disabled = false
+    for (const b of buttons()) b.disabled = false
     $('error').textContent = String((e as Error).message)
   }
 }
 
 $('btn-approve').onclick = () => answer(true)
+$('btn-approve-touchid').onclick = () => answer(true, true)
 $('btn-reject').onclick = () => answer(false)
 // keep the background worker awake while the user reads
 setInterval(() => call({ kind: 'ping' }).catch(() => undefined), 15_000)

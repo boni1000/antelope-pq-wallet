@@ -29,14 +29,19 @@ interface State {
   account?: WalletAccount
   connected: string[]
   networks: Network[]
+  touchId: { available: boolean; on: boolean }
 }
 let state: State
 
 async function refresh() {
   state = await call<State>({ kind: 'state' })
   if (!state.hasVault) return show('view-new')
-  if (!state.unlocked) return show('view-locked')
+  if (!state.unlocked) {
+    $('btn-touchid-unlock').classList.toggle('hidden', !state.touchId.on)
+    return show('view-locked')
+  }
   show('view-main')
+  showTouchId()
   $('fingerprint').textContent = state.account!.fingerprint
   $('level').textContent = String(state.account!.level)
   const sel = $<HTMLSelectElement>('network')
@@ -85,6 +90,14 @@ function showHybrid(on: boolean | undefined) {
   $('hybrid-status').textContent = on === undefined ? 'needs an account' : on ? 'on (ML-DSA + K1)' : 'off (ML-DSA only)'
   $('btn-hybrid').textContent = on ? 'Turn off' : 'Turn on'
   $<HTMLButtonElement>('btn-hybrid').disabled = on === undefined
+}
+
+function showTouchId() {
+  const t = state.touchId
+  $('touchid-card').classList.toggle('hidden', !t.available && !t.on)
+  $('touchid-status').textContent = t.on ? 'on' : 'off'
+  $('touchid-pw-wrap').classList.toggle('hidden', t.on)
+  $('btn-touchid').textContent = t.on ? 'Turn off' : 'Turn on'
 }
 
 function checkPasswords(a: string, b: string) {
@@ -148,6 +161,29 @@ $('btn-unlock').onclick = async () => {
 $('unlock-pw').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') $('btn-unlock').click()
 })
+$('btn-touchid-unlock').onclick = async () => {
+  try {
+    await call({ kind: 'touchIdUnlock' })
+    await refresh()
+  } catch (e) {
+    fail(e)
+  }
+}
+$('btn-touchid').onclick = async () => {
+  try {
+    $<HTMLButtonElement>('btn-touchid').disabled = true
+    if (state.touchId.on) await call({ kind: 'touchIdOff' })
+    else {
+      await call({ kind: 'touchIdOn', password: $<HTMLInputElement>('touchid-pw').value })
+      $<HTMLInputElement>('touchid-pw').value = ''
+    }
+    await refresh()
+  } catch (e) {
+    fail(e)
+  } finally {
+    $<HTMLButtonElement>('btn-touchid').disabled = false
+  }
+}
 $('btn-lock').onclick = () => call({ kind: 'lock' }).then(refresh, fail)
 $('btn-copy').onclick = async () => {
   try {

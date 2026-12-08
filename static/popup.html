@@ -38,7 +38,7 @@
   <section id="view-locked" class="card hidden">
     <h2>Unlock</h2>
     <label>Password<input type="password" id="unlock-pw" autocomplete="current-password"></label>
-    <div class="row"><button id="btn-unlock">Unlock</button></div>
+    <div class="row"><button id="btn-unlock">Unlock</button><button id="btn-touchid-unlock" class="alt hidden">Unlock with Touch ID</button></div>
   </section>
 
   <section id="view-main" class="hidden" style="display:grid;gap:12px">
@@ -59,6 +59,13 @@
       <p>Status: <span id="hybrid-status" class="mono">…</span></p>
       <div class="row"><button id="btn-hybrid" class="alt" disabled>Turn on</button></div>
       <p class="muted">With the hybrid on, every action needs this wallet's ML-DSA signature and its K1 signature, so it stays safe while either one holds. Both keys come from your recovery phrase.</p>
+    </div>
+    <div id="touchid-card" class="card hidden">
+      <h2>Touch ID</h2>
+      <p>Status: <span id="touchid-status" class="mono">…</span></p>
+      <label id="touchid-pw-wrap">Wallet password<input type="password" id="touchid-pw" autocomplete="current-password"></label>
+      <div class="row"><button id="btn-touchid" class="alt">Turn on</button></div>
+      <p class="muted">Unlock with a fingerprint instead of the password. The password stays in the macOS keychain and is released only after Touch ID. Adding or removing a fingerprint turns this off.</p>
     </div>
     <div class="card">
       <h2>Connected sites</h2>
