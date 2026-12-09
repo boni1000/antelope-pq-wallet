@@ -9,8 +9,11 @@ import {
   accountKeys,
   checkPayload,
   DEFAULT_LEVEL,
+  isKeyLevel,
   isValidMnemonic,
+  KEY_LEVELS,
   keyFingerprint,
+  keyName,
   newMnemonic,
   normalizeMnemonic,
   openVault,
@@ -20,7 +23,8 @@ import {
   seedFromMnemonic,
   signHybrid,
   signText,
-  type MlDsaLevel,
+  type AccountKeys,
+  type KeyLevel,
   type PqPayload,
   type SealedVault,
 } from '../core/index.js'
@@ -32,8 +36,8 @@ const AUTO_LOCK_MS = 15 * 60 * 1000
 interface Unlocked {
   seed: string // BIP-39 seed, hex
   account: number
-  /** ML-DSA level of the vault's keys */
-  level: MlDsaLevel
+  /** Key type of the vault's keys: 44 / 65 (ML-DSA), 512 / 1024 (Falcon) */
+  level: KeyLevel
   at: number
 }
 let mem: Unlocked | null = null
@@ -57,12 +61,21 @@ async function setUnlocked(s: Unlocked) {
 }
 async function lock() {
   mem = null
+  keyCache.clear()
   if (ext.storage.session) await ext.storage.session.remove('unlocked')
 }
 
-function keysOf(s: Unlocked) {
-  const seed = Uint8Array.from(s.seed.match(/../g)!, (h) => parseInt(h, 16))
-  return accountKeys(seed, s.account, s.level ?? 44)
+// Derived keys, while unlocked: Falcon key generation takes ~0.1 s (512) to ~0.4 s (1024), and the popup asks for the
+// key on every refresh. Memory only, cleared on lock; a restarted worker derives them again.
+const keyCache = new Map<string, AccountKeys>()
+function keysOf(s: Unlocked, level: KeyLevel = s.level ?? 44): AccountKeys {
+  const id = `${s.seed}|${s.account}|${level}`
+  let k = keyCache.get(id)
+  if (!k) {
+    const seed = Uint8Array.from(s.seed.match(/../g)!, (h) => parseInt(h, 16))
+    keyCache.set(id, (k = accountKeys(seed, s.account, level)))
+  }
+  return k
 }
 /** The account's K1 key for the optional hybrid, from the same recovery phrase. */
 function hybridOf(s: Unlocked) {
@@ -71,7 +84,7 @@ function hybridOf(s: Unlocked) {
 function walletAccount(s: Unlocked): WalletAccount {
   const { publicKey, level } = keysOf(s)
   return {
-    publicKey: hex(publicKey), scheme: schemeOfLevel(level) as WalletAccount['scheme'], level, fingerprint: keyFingerprint(publicKey),
+    publicKey: hex(publicKey), scheme: schemeOfLevel(level) as WalletAccount['scheme'], level, keyName: keyName(level), fingerprint: keyFingerprint(publicKey),
     hybridKey: String(hybridOf(s).toPublic()),
   }
 }
@@ -147,16 +160,20 @@ async function unlock(password: string) {
 }
 
 /**
- * The level for a new or restored wallet: ML-DSA-65, unless the phrase's ML-DSA-44 key (from before ML-DSA-65) already
- * has an account on a network the wallet can reach; then ML-DSA-44, so restoring an older phrase finds its account.
+ * The key type for a new or restored wallet: the first type (ML-DSA-65, ML-DSA-44, Falcon-512, Falcon-1024) whose key
+ * from this phrase already has an account on a network the wallet can reach, so restoring a phrase finds its account
+ * whatever type it was switched to; ML-DSA-65 if none has one.
  */
-async function levelForPhrase(mnemonic: string): Promise<MlDsaLevel> {
-  const old = hex(accountKeys(seedFromMnemonic(mnemonic), 0, 44).publicKey)
-  for (const n of NETWORKS) {
-    try {
-      if (await accountForKey(n, old)) return 44
-    } catch {
-      // network unreachable: nothing found there
+async function levelForPhrase(mnemonic: string): Promise<KeyLevel> {
+  const seed = seedFromMnemonic(mnemonic)
+  for (const level of KEY_LEVELS) {
+    const pub = hex(accountKeys(seed, 0, level).publicKey)
+    for (const n of NETWORKS) {
+      try {
+        if (await accountForKey(n, pub)) return level
+      } catch {
+        // network unreachable: nothing found there
+      }
     }
   }
   return DEFAULT_LEVEL
@@ -361,6 +378,85 @@ async function setHybrid(networkId: string, on: boolean): Promise<boolean> {
   return on
 }
 
+// ---------- switching the key type (ML-DSA-44 / 65, Falcon-512 / 1024) ----------
+// On every network where one of this phrase's keys has an account: pqauth::regkey(account, new scheme, new key), sent
+// through pqauth::exec and the network's relayer, signed with the key registered now (and the K1 key while the hybrid
+// is on). hybrid_key repeats the account's current setting: WharfKit writes a left-out binary extension as null, which
+// pqauth reads as "hybrid off". Then the vault remembers the new type, so the password
+// is needed to re-seal it. A network that fails can be switched later by running the same switch again.
+async function rotateKey(n: Network, s: Unlocked, account: string, from: AccountKeys, to: AccountKeys): Promise<void> {
+  const row = await keyRow(n, account)
+  if (!row || row.pubkey.toLowerCase() !== hex(from.publicKey)) throw new Error(`${account} is not registered with this wallet's key`)
+  const current = await hybridRow(n, account)
+  const k1 = hybridOf(s)
+  if (current && !current.equals(k1.toPublic())) throw new Error(`${account} uses another K1 key for the hybrid than this wallet's`)
+  const abi = await abiOf(n, n.contract)
+  const data = Serializer.encode({
+    object: { account, scheme: schemeOfLevel(to.level), pubkey: hex(to.publicKey), hybrid_key: current ? String(current) : null },
+    type: 'regkey', abi,
+  }).hexString
+  const chainId = String((await client(n).v1.chain.get_info()).chain_id)
+  const payload: PqPayload = {
+    chainId, contract: n.contract, account, nonce: Number(row.nonce),
+    expiration: new Date(Date.now() + 120_000).toISOString().slice(0, 19),
+    actions: [{ account: n.contract, name: 'regkey', authorization: [{ actor: account, permission: n.permission }], data }],
+  }
+  const text = payloadSigningText(payload, Number(row.scheme))
+  const r = await fetch(`${n.relayer.replace(/\/$/, '')}/exec`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      account, nonce: payload.nonce, expiration: payload.expiration, actions: payload.actions, sig: hex(signText(from, text)),
+      ...(current ? { hybrid_sig: String(signHybrid(k1, text)) } : {}),
+    }),
+  })
+  const j = (await r.json().catch(() => ({}))) as { transaction_id?: string; error?: string }
+  if (!j.transaction_id) throw new Error(`relayer: ${j.error ?? r.status}`)
+  // the relayer's node answers before the block: wait until the chain shows the new key
+  for (let i = 0; i < 20; i++) {
+    const now = await keyRow(n, account).catch(() => undefined)
+    if (now && now.pubkey.toLowerCase() === hex(to.publicKey)) return
+    await new Promise((ok) => setTimeout(ok, 750))
+  }
+  throw new Error('sent, but the new key is not on chain yet; look again in a minute')
+}
+
+async function switchKey(level: KeyLevel, password: string): Promise<{ switched: string[]; failed: string[] }> {
+  const s = await getUnlocked()
+  if (!s) throw new Error('Locked')
+  if (!isKeyLevel(level)) throw new Error('Unknown key type')
+  const v = await getVault()
+  if (!v) throw new Error('No wallet yet')
+  const contents = await openVault(v, password) // the password, checked before anything goes on chain
+  const to = keysOf(s, level)
+  const switched: string[] = [], failed: string[] = []
+  for (const n of NETWORKS) {
+    try {
+      if (await accountForKey(n, hex(to.publicKey))) {
+        switched.push(`${n.name}: already ${keyName(level)}`)
+        continue
+      }
+      for (const from of KEY_LEVELS.filter((l) => l !== level).map((l) => keysOf(s, l))) {
+        const account = await accountForKey(n, hex(from.publicKey))
+        if (!account) continue
+        try {
+          await rotateKey(n, s, account, from, to)
+          switched.push(`${n.name}: ${account} ${keyName(from.level)} → ${keyName(level)}`)
+        } catch (e) {
+          failed.push(`${n.name}: ${account}: ${(e as Error).message}`)
+        }
+        break
+      }
+    } catch {
+      // network unreachable: nothing to switch there
+    }
+  }
+  if (!switched.length && failed.length) throw new Error(failed.join('; '))
+  await saveVault(await sealVault({ ...contents, level }, password))
+  await setUnlocked({ ...s, level, at: Date.now() })
+  return { switched, failed }
+}
+
 // ---------- popup and approval window ----------
 async function control(msg: Record<string, unknown>): Promise<unknown> {
   switch (msg.kind) {
@@ -388,6 +484,8 @@ async function control(msg: Record<string, unknown>): Promise<unknown> {
     case 'lock':
       await lock()
       return {}
+    case 'switchKey':
+      return switchKey(Number(msg.level) as KeyLevel, String(msg.password))
     case 'touchIdUnlock':
       await bioUnlock()
       return {}

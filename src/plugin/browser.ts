@@ -4,7 +4,10 @@ import { bytesToHex } from '@noble/hashes/utils.js'
 import type { PublicKey, Signature } from '@wharfkit/session'
 
 import { hybridKeyFromSeed, signHybrid } from '../core/hybrid.js'
-import { DEFAULT_LEVEL, keysFromSeed, signText, type AccountKeys, type MlDsaLevel } from '../core/keys.js'
+import { keysFromSeed, signText, type AccountKeys, type MlDsaLevel } from '../core/keys.js'
+
+/** The browser key stays ML-DSA (the extension wallet also offers Falcon). */
+const BROWSER_LEVEL: MlDsaLevel = 65
 import { findAccount, PqWalletPlugin, type PqPluginOptions } from './common.js'
 
 /**
@@ -125,7 +128,7 @@ export class WalletPluginPqBrowser extends PqWalletPlugin {
 
   /** This browser's public key for new accounts: ML-DSA-65, 1,952 bytes. Makes the key on first use. */
   async publicKey(): Promise<Uint8Array> {
-    return keysFromSeed(await this.seed(), DEFAULT_LEVEL).publicKey
+    return keysFromSeed(await this.seed(), BROWSER_LEVEL).publicKey
   }
 
   /** This browser's K1 key for the optional hybrid (register it with pqauth::regkey's hybrid_key). */
@@ -145,14 +148,14 @@ export class WalletPluginPqBrowser extends PqWalletPlugin {
   async login(context: LoginContext): Promise<WalletPluginLoginResponse> {
     if (!context.chain) throw new Error('Choose a chain first')
     const seed = await this.seed()
-    let keys: AccountKeys = keysFromSeed(seed, DEFAULT_LEVEL)
+    let keys: AccountKeys = keysFromSeed(seed, BROWSER_LEVEL)
     const client = context.getClient(context.chain)
     if (!(await findAccount(client, this.pq.contract, keys.publicKey))) {
       const old = keysFromSeed(seed, 44)
       if (await findAccount(client, this.pq.contract, old.publicKey)) keys = old
     }
     const response = await this.loginWithKey(context, keys.publicKey)
-    const data: BrowserSessionData = { publicKey: bytesToHex(keys.publicKey), level: keys.level }
+    const data: BrowserSessionData = { publicKey: bytesToHex(keys.publicKey), level: keys.level as MlDsaLevel }
     this.data = { ...data }
     return response
   }

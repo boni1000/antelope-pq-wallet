@@ -83,7 +83,7 @@ const text = payloadSigningText(payload, 3) // ML-DSA-65: SHA-512 digest
 const text44 = payloadSigningText(payload, 1) // ML-DSA-44: SHA-256 digest
 check('ML-DSA-65 text = prefix + 128 hex (SHA-512)', digestOfScheme(3) === 'sha512' && text.startsWith(PQ_SIGNING_PREFIX) && /^[0-9a-f]{128}$/.test(text.slice(PQ_SIGNING_PREFIX.length)))
 check('ML-DSA-44 and QRL texts = prefix + 64 hex (SHA-256, unchanged)', digestOfScheme(1) === 'sha256' && digestOfScheme(2) === 'sha256' && /^[0-9a-f]{64}$/.test(text44.slice(PQ_SIGNING_PREFIX.length)) && payloadSigningText(payload, 2) === text44)
-check('an unknown scheme is refused', await throws(() => payloadSigningText(payload, 4), 'unknown pqauth scheme'))
+check('an unknown scheme is refused', await throws(() => payloadSigningText(payload, 6), 'unknown pqauth scheme'))
 check('another nonce gives another text', payloadSigningText({ ...payload, nonce: 4 }, 3) !== text && payloadSigningText({ ...payload, nonce: 4 }, 1) !== text44)
 check('another chain gives another text', payloadSigningText({ ...payload, chainId: 'a'.repeat(64) }, 3) !== text)
 const sig = signText(k0, text)
@@ -96,6 +96,26 @@ const sig44 = signText(old0, text44)
 check('ML-DSA-44 signature (2,420 bytes) verifies with its key', sig44.length === 2420 && verifyText(old0.publicKey, text44, sig44))
 check('a signature of one level does not pass as the other', !verifyText(old0.publicKey, text44, signText(k0, text44)) && !verifyText(k0.publicKey, text44, sig44))
 check('signing is hedged (two signatures differ)', keyFingerprint(signText(k0, text)) !== keyFingerprint(sig))
+
+// Falcon (pqauth schemes 4 and 5)
+const f512 = accountKeys(seed, 0, 512), f1024 = accountKeys(seed, 0, 1024)
+check('ML-DSA-65 seed unchanged by the Falcon change (HKDF "ml-dsa-65/0", 32 bytes)',
+  keyFingerprint(accountSeed(seed, 0, 65)) === keyFingerprint(hkdf(sha256, seed, utf8ToBytes('antelope-pq-wallet'), utf8ToBytes('ml-dsa-65/0'), 32)))
+check('Falcon seeds: HKDF "falcon-512/0" and "falcon-1024/0", 48 bytes',
+  keyFingerprint(accountSeed(seed, 0, 512)) === keyFingerprint(hkdf(sha256, seed, utf8ToBytes('antelope-pq-wallet'), utf8ToBytes('falcon-512/0'), 48)) &&
+  accountSeed(seed, 0, 1024).length === 48 && keyFingerprint(accountSeed(seed, 0, 1024)) !== keyFingerprint(accountSeed(seed, 0, 512)))
+check('Falcon-512 key: 897 / 1,281 bytes, scheme 4', f512.level === 512 && f512.publicKey.length === 897 && f512.secretKey.length === 1281 && schemeOfLevel(512) === 4)
+check('Falcon-1024 key: 1,793 / 2,305 bytes, scheme 5', f1024.level === 1024 && f1024.publicKey.length === 1793 && f1024.secretKey.length === 2305 && schemeOfLevel(1024) === 5)
+check('Falcon keys come back the same from the phrase', keyFingerprint(accountKeys(seedFromMnemonic(m), 0, 512).publicKey) === keyFingerprint(f512.publicKey))
+check('level from public key size, Falcon too', levelOfPublicKey(f512.publicKey) === 512 && levelOfPublicKey(f1024.publicKey) === 1024)
+const text512 = payloadSigningText(payload, 4), text1024 = payloadSigningText(payload, 5)
+check('Falcon-512 text uses SHA-256, Falcon-1024 text SHA-512', digestOfScheme(4) === 'sha256' && digestOfScheme(5) === 'sha512' &&
+  text512 === text44 && text1024 === text)
+const fs512 = signText(f512, text512), fs1024 = signText(f1024, text1024)
+check('Falcon-512 signature: 666 bytes, header 0x39, verifies', fs512.length === 666 && fs512[0] === 0x39 && verifyText(f512.publicKey, text512, fs512))
+check('Falcon-1024 signature: 1,280 bytes, header 0x3a, verifies', fs1024.length === 1280 && fs1024[0] === 0x3a && verifyText(f1024.publicKey, text1024, fs1024))
+check('a Falcon signature does not verify with another key or text', !verifyText(f1024.publicKey, text512, fs512) && !verifyText(f512.publicKey, text, fs512) && !verifyText(k0.publicKey, text, fs1024))
+check('Falcon signing is randomized (two signatures differ)', keyFingerprint(signText(f512, text512)) !== keyFingerprint(fs512))
 
 // optional K1 hybrid
 const h0 = accountHybridKey(seed, 0)

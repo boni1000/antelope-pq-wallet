@@ -67,11 +67,14 @@ export const NETWORKS: Network[] = [
 export type RpcMethod = 'pq_requestAccounts' | 'pq_accounts' | 'pq_signActions'
 
 export interface WalletAccount {
-  /** Hex of the ML-DSA public key: 1,952 bytes for ML-DSA-65, 1,312 for ML-DSA-44. */
+  /** Hex of the public key: 1,952 bytes for ML-DSA-65, 1,312 for ML-DSA-44, 897 for Falcon-512, 1,793 for Falcon-1024. */
   publicKey: string
-  /** pqauth scheme: 3 for ML-DSA-65, 1 for ML-DSA-44 */
-  scheme: 1 | 3
-  level: 44 | 65
+  /** pqauth scheme: 1 ML-DSA-44, 3 ML-DSA-65, 4 Falcon-512, 5 Falcon-1024 */
+  scheme: 1 | 3 | 4 | 5
+  /** Key type, by the number in its name */
+  level: 44 | 65 | 512 | 1024
+  /** "ML-DSA-65", "Falcon-512", … */
+  keyName: string
   /** The K1 public key for the optional hybrid (PUB_K1_…), from the same recovery phrase */
   hybridKey: string
   fingerprint: string

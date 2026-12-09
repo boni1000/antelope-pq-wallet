@@ -47,7 +47,7 @@ async function load() {
       else card.append(el('pre', JSON.stringify(a.decoded, null, 2)))
       body.append(card)
     }
-    if (v.hybrid) body.append(el('p', 'Hybrid: signed with your ML-DSA key and your K1 key', 'muted'))
+    if (v.hybrid) body.append(el('p', 'Hybrid: signed with your post-quantum key and your K1 key', 'muted'))
     const t = el('details')
     t.append(el('summary', 'Exact text that will be signed'), el('pre', v.text))
     body.append(t)

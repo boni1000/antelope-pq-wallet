@@ -43,7 +43,8 @@ async function refresh() {
   show('view-main')
   showTouchId()
   $('fingerprint').textContent = state.account!.fingerprint
-  $('level').textContent = String(state.account!.level)
+  $('keyname').textContent = state.account!.keyName
+  showKeyTypes()
   const sel = $<HTMLSelectElement>('network')
   if (!sel.options.length) for (const n of state.networks) sel.add(new Option(n.name, n.id))
   const ul = $('sites')
@@ -87,9 +88,20 @@ async function showChainAccount() {
 let hybridOn = false
 function showHybrid(on: boolean | undefined) {
   hybridOn = !!on
-  $('hybrid-status').textContent = on === undefined ? 'needs an account' : on ? 'on (ML-DSA + K1)' : 'off (ML-DSA only)'
+  $('hybrid-status').textContent = on === undefined ? 'needs an account' : on ? `on (${state.account!.keyName} + K1)` : `off (${state.account!.keyName} only)`
   $('btn-hybrid').textContent = on ? 'Turn off' : 'Turn on'
   $<HTMLButtonElement>('btn-hybrid').disabled = on === undefined
+}
+
+const KEY_TYPES: [WalletAccount['level'], string][] = [
+  [65, 'ML-DSA-65 (NIST level 3)'],
+  [44, 'ML-DSA-44 (level 2)'],
+  [512, 'Falcon-512 (level 1)'],
+  [1024, 'Falcon-1024 (level 5)'],
+]
+function showKeyTypes() {
+  const sel = $<HTMLSelectElement>('keytype')
+  sel.replaceChildren(...KEY_TYPES.filter(([l]) => l !== state.account!.level).map(([l, label]) => new Option(label, String(l))))
 }
 
 function showTouchId() {
@@ -182,6 +194,26 @@ $('btn-touchid').onclick = async () => {
     fail(e)
   } finally {
     $<HTMLButtonElement>('btn-touchid').disabled = false
+  }
+}
+$('btn-keytype').onclick = async () => {
+  const btn = $<HTMLButtonElement>('btn-keytype')
+  try {
+    btn.disabled = true
+    $('keytype-result').textContent = 'Switching… (signing, sending, waiting for the chain)'
+    const r = await call<{ switched: string[]; failed: string[] }>({
+      kind: 'switchKey', level: Number($<HTMLSelectElement>('keytype').value), password: $<HTMLInputElement>('keytype-pw').value,
+    })
+    $<HTMLInputElement>('keytype-pw').value = ''
+    await refresh()
+    $('keytype-result').textContent =
+      [...r.switched, ...r.failed.map((f) => `not switched: ${f}`)].join(' · ') || 'Switched (no account on any network yet)'
+  } catch (e) {
+    // right under the button: the popup's own error line is at the bottom, out of sight in a long popup
+    $('keytype-result').textContent = `Not switched: ${String((e as Error)?.message ?? e)}`
+    fail(e)
+  } finally {
+    btn.disabled = false
   }
 }
 $('btn-lock').onclick = () => call({ kind: 'lock' }).then(refresh, fail)

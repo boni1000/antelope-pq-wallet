@@ -1,5 +1,5 @@
 // Page script: the wallet's provider, announced with EIP-6963 so dApps can find it next to other wallets.
-//   provider.request({ method: 'pq_requestAccounts' })            -> [{ publicKey, scheme, level, fingerprint, hybridKey }]
+//   provider.request({ method: 'pq_requestAccounts' })            -> [{ publicKey, scheme, level, keyName, fingerprint, hybridKey }]
 //   provider.request({ method: 'pq_accounts' })                   -> same, or [] if not connected
 //   provider.request({ method: 'pq_signActions', params: [payload] }) -> { signature, publicKey } (hex)
 // The payload is what pqauth signs over: chain id, contract, account, nonce, expiration, actions (data as hex).

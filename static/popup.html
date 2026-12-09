@@ -13,7 +13,7 @@
   </div>
 
   <section id="view-new" class="card hidden">
-    <p>Post-quantum (ML-DSA) keys for Antelope accounts, used through the <span class="mono">pqauth</span> contract.</p>
+    <p>Post-quantum (ML-DSA, Falcon) keys for Antelope accounts, used through the <span class="mono">pqauth</span> contract.</p>
     <div class="row"><button id="btn-create">Create a wallet</button><button id="btn-restore" class="alt">Restore from phrase</button></div>
   </section>
 
@@ -44,7 +44,7 @@
   <section id="view-main" class="hidden" style="display:grid;gap:12px">
     <div class="card">
       <h2>Key</h2>
-      <p>ML-DSA-<span id="level">65</span> · <span id="fingerprint" class="mono"></span></p>
+      <p><span id="keyname">ML-DSA-65</span> · <span id="fingerprint" class="mono"></span></p>
       <div class="row"><button id="btn-copy" class="alt">Copy public key</button><span id="copied" class="muted"></span></div>
     </div>
     <div class="card">
@@ -52,13 +52,21 @@
       <label>Network<select id="network"></select></label>
       <p>On chain: <span id="chain-account" class="mono">…</span></p>
       <div class="row"><button id="btn-faucet" class="alt">Create a test account</button></div>
-      <p class="muted">A test account has no classical key: only this wallet's ML-DSA key can act for it.</p>
+      <p class="muted">A test account has no classical key: only this wallet's post-quantum key can act for it.</p>
     </div>
     <div class="card">
       <h2>Hybrid with K1</h2>
       <p>Status: <span id="hybrid-status" class="mono">…</span></p>
       <div class="row"><button id="btn-hybrid" class="alt" disabled>Turn on</button></div>
-      <p class="muted">With the hybrid on, every action needs this wallet's ML-DSA signature and its K1 signature, so it stays safe while either one holds. Both keys come from your recovery phrase.</p>
+      <p class="muted">With the hybrid on, every action needs this wallet's post-quantum signature and its K1 signature, so it stays safe while either one holds. Both keys come from your recovery phrase.</p>
+    </div>
+    <div class="card">
+      <h2>Key type</h2>
+      <label>Switch to<select id="keytype"></select></label>
+      <label>Wallet password<input type="password" id="keytype-pw" autocomplete="current-password"></label>
+      <div class="row"><button id="btn-keytype" class="alt">Switch</button></div>
+      <p id="keytype-result" class="muted"></p>
+      <p class="muted">Registers the new key with pqauth on every network where this wallet has an account, signed with the current key (and K1 while the hybrid is on). Same recovery phrase. Falcon here is Falcon Round 3, not the final FN-DSA standard: for testing.</p>
     </div>
     <div id="touchid-card" class="card hidden">
       <h2>Touch ID</h2>

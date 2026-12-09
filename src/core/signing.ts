@@ -9,6 +9,9 @@ export const PQ_SIGNING_PREFIX = 'Alcor Chain post-quantum actions\nSign only in
 export const SCHEME_MLDSA44 = 1
 export const SCHEME_QRL_MLDSA87 = 2
 export const SCHEME_MLDSA65 = 3
+/** Falcon Round 3 with padded signatures (666 / 1,280 bytes); not FN-DSA, which is not final. */
+export const SCHEME_FALCON512 = 4
+export const SCHEME_FALCON1024 = 5
 
 /** An action as it travels between page, extension and relayer: data already encoded, as hex. */
 export interface ActionJson {
@@ -30,12 +33,13 @@ export interface PqPayload {
 }
 
 /**
- * The digest in a scheme's text. SHA-512 for ML-DSA-65 (scheme 3): a SHA-256 digest would cap any signature over it
- * at NIST category 2 (SHA-256 collisions). SHA-256 for ML-DSA-44, which is category 2 anyway, and for the QRL
- * scheme, whose keccak-256 of the text caps it at category 2 whatever digest the text carries.
+ * The digest in a scheme's text. SHA-512 for ML-DSA-65 (scheme 3, category 3) and Falcon-1024 (scheme 5, category 5):
+ * a SHA-256 digest would cap any signature over it at NIST category 2 (SHA-256 collisions). SHA-256 for ML-DSA-44
+ * (category 2) and Falcon-512 (category 1), and for the QRL scheme, whose keccak-256 of the text caps it at category 2
+ * whatever digest the text carries.
  */
 export function digestOfScheme(scheme: number): 'sha256' | 'sha512' {
-  return scheme === SCHEME_MLDSA65 ? 'sha512' : 'sha256'
+  return scheme === SCHEME_MLDSA65 || scheme === SCHEME_FALCON1024 ? 'sha512' : 'sha256'
 }
 
 /**
@@ -52,7 +56,9 @@ export function pqSigningText(
   scheme: number
 ): string {
   if (actions.length < 1 || actions.length > 8) throw new Error('pqauth takes 1 to 8 actions')
-  if (![SCHEME_MLDSA44, SCHEME_QRL_MLDSA87, SCHEME_MLDSA65].includes(scheme)) throw new Error('unknown pqauth scheme')
+  if (![SCHEME_MLDSA44, SCHEME_QRL_MLDSA87, SCHEME_MLDSA65, SCHEME_FALCON512, SCHEME_FALCON1024].includes(scheme)) {
+    throw new Error('unknown pqauth scheme')
+  }
   const acts = actions.map((a) => Action.from(a))
   const digest = (digestOfScheme(scheme) === 'sha512' ? sha512 : sha256)(
     concatBytes(

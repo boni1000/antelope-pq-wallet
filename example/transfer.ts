@@ -3,7 +3,7 @@
 // pays CPU and NET. One Session Kit per chain, because each chain has its own relayer.
 // SCPDx's API goes through serve.mjs (/scpdx), whose own CORS header is the only one the browser sees.
 // The relayers listen on localhost (forward them first: ssh -N -L 28960:127.0.0.1:28960 -L 28961:127.0.0.1:28961 host).
-import { SessionKit, type Session } from '@wharfkit/session'
+import { BrowserLocalStorage, SessionKit, type Session } from '@wharfkit/session'
 import { WebRenderer } from '@wharfkit/web-renderer'
 
 import { WalletPluginPqExtension } from '../src/plugin/index.js'
@@ -49,8 +49,11 @@ async function setUp(c: ChainConfig): Promise<Ready> {
     chains: [{ id: info.chain_id, url: c.api }],
     ui: new WebRenderer(),
     walletPlugins: [new WalletPluginPqExtension({ relayer: c.relayer, contract: c.contract })],
+  }, {
+    // each chain's own saved session: with one shared store, the SCPDx kit tried to restore the Alcor session and failed
+    storage: new BrowserLocalStorage(`pqtransfer-${c.id}`),
   })
-  const r: Ready = { chain: c, chainId: info.chain_id, kit, session: await kit.restore() }
+  const r: Ready = { chain: c, chainId: info.chain_id, kit, session: await kit.restore().catch(() => undefined) }
   ready.set(c.id, r)
   return r
 }
@@ -96,9 +99,23 @@ async function run(label: string, fn: () => Promise<string>) {
 async function selectChain(id: string) {
   const c = CHAINS.find((x) => x.id === id)!
   $('chain-info').textContent = 'connecting…'
-  current = await setUp(c)
+  try {
+    current = await setUp(c)
+  } catch (e) {
+    // keep the list showing the chain the page still works on, never another one
+    if (current) $<HTMLSelectElement>('chain').value = current.chain.id
+    $('chain-info').textContent = current ? `still on ${current.chain.name}` : 'not connected'
+    throw e
+  }
   $('chain-info').textContent = `chain ${current.chainId.slice(0, 12)}…, pqauth ${c.contract}, relayer ${c.relayer}`
   await refresh()
+}
+
+/** The chain the list shows, connected: a reload can restore the list's choice without a change event. */
+async function chainShown(): Promise<Ready> {
+  const id = $<HTMLSelectElement>('chain').value
+  if (current?.chain.id !== id) await selectChain(id)
+  return current!
 }
 
 function quantity(amount: string, symbol: string): string {
@@ -108,7 +125,7 @@ function quantity(amount: string, symbol: string): string {
 }
 
 $('login').onclick = () => run('Logging in', async () => {
-  const r = current!
+  const r = await chainShown()
   r.session = (await r.kit.login({ chain: r.chainId, walletPlugin: 'antelope-pq-extension' })).session
   return `Logged in on ${r.chain.name} as ${r.session.permissionLevel}`
 })
@@ -120,10 +137,14 @@ $('logout').onclick = () => run('Logging out', async () => {
 })
 
 $('send').onclick = () => run('Signing', async () => {
-  const r = current!
-  const s = r.session!
+  const r = await chainShown()
+  const s = r.session
+  if (!s) throw new Error(`log in on ${r.chain.name} first`)
   const to = $<HTMLInputElement>('to').value.trim()
   if (!/^[a-z1-5.]{1,12}$/.test(to)) throw new Error('recipient: an account name (a–z, 1–5, dot; up to 12)')
+  // before the wallet signs anything: the same name may exist on one chain and not on the other
+  const known = await fetch(`${r.chain.api}/v1/chain/get_account`, { method: 'POST', body: JSON.stringify({ account_name: to }) })
+  if (!known.ok) throw new Error(`${to} does not exist on ${r.chain.name}`)
   const qty = quantity($<HTMLInputElement>('amount').value.trim(), r.chain.symbol)
   const result = await s.transact({
     action: { account: 'eosio.token', name: 'transfer', authorization: [s.permissionLevel],
