@@ -40,6 +40,9 @@ static void keccakf(uint64_t st[25]) {
    }
 }
 
+/* The permutation alone, for SHAKE256 in falcon/fips202.h. */
+void pq_keccakf(uint64_t st[25]) { keccakf(st); }
+
 void pq_keccak256(const uint8_t *in, size_t len, uint8_t out[32]) {
    uint64_t st[25];
    uint8_t *s = (uint8_t *)st;

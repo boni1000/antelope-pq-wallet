@@ -7,13 +7,17 @@
 //
 // What is signed: a readable text, in the style of the Alcor Chain transaction text,
 //    "Alcor Chain post-quantum actions\nSign only in an app you trust\n" + hex(digest)
-// digest = sha256(pack(chain_id, contract, account, nonce, expiration, actions)), or sha512 of the same for scheme 3:
+// digest = sha256(pack(chain_id, contract, account, nonce, expiration, actions)), or sha512 of the same for schemes 3, 5:
 // the digest's collision resistance caps the signature's level, and SHA-256 gives only NIST category 2.
 // Schemes:
 //    1  ML-DSA-44 (FIPS 204), empty context, over the text itself (a browser key, e.g. @noble/post-quantum); SHA-256
 //    3  ML-DSA-65, the same way, with the SHA-512 digest (the wallet's default key; category 3 end to end)
 //    2  ML-DSA-87 as the QRL Web3 Wallet's personal_sign: context "ZOND", over
 //       keccak256("\x19QRL Signed Message:\n" + decimal length + text)
+//    4  Falcon-512 (Round 3, padded 666-byte signatures; not FN-DSA, which is not final), over the text itself,
+//       SHA-256 digest (Falcon-512 is NIST category 1, like ML-DSA-44). Key 897 bytes.
+//    5  Falcon-1024 (Round 3, padded 1280-byte signatures), over the text itself, SHA-512 digest (category 5).
+//       Key 1793 bytes.
 //
 // Optional hybrid: an account can also register a classical key (K1 from the wallet). Then exec needs a second
 // signature, by that key over sha256(text), so the actions stay safe while either ML-DSA or K1 holds. Once the
@@ -37,6 +41,8 @@ int PQCP_MLDSA_NATIVE_MLDSA65_verify(const uint8_t* sig, const uint8_t* m, size_
 int PQCP_MLDSA_NATIVE_MLDSA87_verify(const uint8_t* sig, const uint8_t* m, size_t mlen, const uint8_t* ctx,
                                      size_t ctxlen, const uint8_t* pk);
 void pq_keccak256(const uint8_t* in, size_t len, uint8_t out[32]);
+int pq_falcon512_verify(const uint8_t* sig, size_t siglen, const uint8_t* m, size_t mlen, const uint8_t* pk);
+int pq_falcon1024_verify(const uint8_t* sig, size_t siglen, const uint8_t* m, size_t mlen, const uint8_t* pk);
 }
 
 using namespace eosio;
@@ -51,6 +57,8 @@ class [[eosio::contract("pqauth")]] pqauth : public contract {
    static constexpr uint8_t MLDSA44 = 1;
    static constexpr uint8_t QRL_MLDSA87 = 2;
    static constexpr uint8_t MLDSA65 = 3;
+   static constexpr uint8_t FALCON512 = 4;
+   static constexpr uint8_t FALCON1024 = 5;
    static constexpr uint32_t MAX_LIFETIME = 3600;   // seconds, as the chain's max_transaction_lifetime
    static constexpr size_t MAX_ACTIONS = 8;
 
@@ -85,7 +93,8 @@ class [[eosio::contract("pqauth")]] pqauth : public contract {
       config_t(get_self(), get_self().value).set(config{chain_id}, get_self());
    }
 
-   // Register or replace the account's key. The account pays the RAM (about 1.5 / 2.1 / 2.8 KB for ML-DSA-44 / 65 / 87).
+   // Register or replace the account's key. The account pays the RAM (about 1.5 / 2.1 / 2.8 KB for ML-DSA-44 / 65 / 87,
+   // about 1.1 / 2.0 KB for Falcon-512 / 1024).
    // An exec-ed action authorized by account@pq also satisfies require_auth, so the key can be rotated post-quantum.
    // hybrid_key (optional, may be left out): a classical key to require as well, or null to stop requiring one;
    // left out, the hybrid setting stays as it is.
@@ -93,7 +102,8 @@ class [[eosio::contract("pqauth")]] pqauth : public contract {
                                  const binary_extension<std::optional<public_key>>& hybrid_key) {
       require_auth(account);
       check((scheme == MLDSA44 && pubkey.size() == 1312) || (scheme == QRL_MLDSA87 && pubkey.size() == 2592) ||
-               (scheme == MLDSA65 && pubkey.size() == 1952),
+               (scheme == MLDSA65 && pubkey.size() == 1952) || (scheme == FALCON512 && pubkey.size() == 897) ||
+               (scheme == FALCON1024 && pubkey.size() == 1793),
             "unknown scheme or wrong public key size");
       keys_t keys(get_self(), get_self().value);
       const checksum256 h = sha256(pubkey.data(), pubkey.size());
@@ -151,7 +161,7 @@ class [[eosio::contract("pqauth")]] pqauth : public contract {
       const auto add_hex = [&](const auto& digest) {
          for (uint8_t b : digest) { text += hexd[b >> 4]; text += hexd[b & 15]; }
       };
-      if (k.scheme == MLDSA65) add_hex(sha512(packed.data(), packed.size()).extract_as_byte_array());
+      if (k.scheme == MLDSA65 || k.scheme == FALCON1024) add_hex(sha512(packed.data(), packed.size()).extract_as_byte_array());
       else add_hex(sha256(packed.data(), packed.size()).extract_as_byte_array());
 
       int r = -1;
@@ -161,6 +171,12 @@ class [[eosio::contract("pqauth")]] pqauth : public contract {
       } else if (k.scheme == MLDSA65) {
          check(sig.size() == 3309, "ML-DSA-65 signature must be 3309 bytes");
          r = PQCP_MLDSA_NATIVE_MLDSA65_verify(u8(sig.data()), u8(text.data()), text.size(), nullptr, 0, u8(k.pubkey.data()));
+      } else if (k.scheme == FALCON512) {
+         check(sig.size() == 666, "Falcon-512 signature must be 666 bytes");
+         r = pq_falcon512_verify(u8(sig.data()), sig.size(), u8(text.data()), text.size(), u8(k.pubkey.data()));
+      } else if (k.scheme == FALCON1024) {
+         check(sig.size() == 1280, "Falcon-1024 signature must be 1280 bytes");
+         r = pq_falcon1024_verify(u8(sig.data()), sig.size(), u8(text.data()), text.size(), u8(k.pubkey.data()));
       } else if (k.scheme == QRL_MLDSA87) {
          check(sig.size() == 4627, "ML-DSA-87 signature must be 4627 bytes");
          std::string m = "\x19QRL Signed Message:\n" + std::to_string(text.size()) + text;
