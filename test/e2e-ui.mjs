@@ -1,0 +1,173 @@
+// End-to-end test of the popup's balance and of Touch ID through a passkey (Chrome, Edge), in Chromium (Playwright).
+// Needs no dev chain: the balance is read from the public Alcor testnet API, and Touch ID uses Chromium's virtual
+// authenticator (CDP WebAuthn, with PRF). Run `npm run build` first.
+//
+// The wallet's new key has no account on Alcor, so the one request that finds the account for a key (pqauth's keys
+// table by key hash) is answered with an existing account (scpdx); every other request (balances, core token, hybrid) goes to the
+// real chain. That needs Playwright to see the service worker's requests: PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS.
+process.env.PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS = '1'
+const { chromium } = await import('playwright')
+import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const EXT = new URL('../dist/extension', import.meta.url).pathname
+const PW = 'test-password-1'
+const RDNS = 'io.github.boni1000.antelope-pq-wallet'
+const ALCOR = 'https://api.acc.alcor.exchange'
+const ACCOUNT = process.env.ACCOUNT || 'scpdx' // any Alcor account with HORN
+
+let failed = 0
+const check = (name, ok, extra = '') => {
+  if (!ok) failed++
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? '  ' + extra : ''}`)
+}
+
+const dir = mkdtempSync(join(tmpdir(), 'pqw-ui-'))
+const ctx = await chromium.launchPersistentContext(dir, {
+  channel: 'chromium',
+  headless: process.env.HEADED ? false : true,
+  args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
+})
+const sw = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent('serviceworker'))
+const id = new URL(sw.url()).host
+const pages = []
+ctx.on('page', (p) => pages.push(p))
+const ext = (path) => `chrome-extension://${id}/${path}`
+const msg = (page, m) => page.evaluate((m) => new Promise((ok) => chrome.runtime.sendMessage(m, ok)), m)
+
+/** A page with a virtual platform authenticator (Touch ID stand-in) that has PRF. */
+async function withAuthenticator(page) {
+  const cdp = await ctx.newCDPSession(page)
+  await cdp.send('WebAuthn.enable')
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, hasPrf: true },
+  })
+  return { cdp, authenticatorId }
+}
+
+// ---------- 1. a new wallet ----------
+const popup = await ctx.newPage()
+await withAuthenticator(popup) // so the popup sees a platform authenticator, as on a Mac with Touch ID
+await popup.goto(ext('popup.html'))
+await popup.click('#btn-create')
+await popup.check('#saved')
+await popup.fill('#pw1', PW)
+await popup.fill('#pw2', PW)
+await popup.click('#btn-create-confirm')
+await popup.waitForSelector('#view-main:not(.hidden)', { timeout: 60000 })
+const state = (await msg(popup, { kind: 'state' })).result
+check('wallet created', !!state.account?.publicKey, state.account?.keyName)
+
+// ---------- 2. balance, MetaMask style ----------
+await popup.selectOption('#network', 'alcor-testnet')
+await popup.waitForFunction(() => !['…', ''].includes(document.getElementById('chain-account').textContent), null, { timeout: 30000 })
+check('no account: says so, no balance shown', (await popup.textContent('#chain-account')) === 'none yet' && (await popup.isHidden('#balance-wrap')) && (await popup.textContent('#balance-note')).includes('No account for this key'))
+
+// the keys-by-hash lookup answers ACCOUNT for this key; the rest is the real chain
+await ctx.route(`${ALCOR}/v1/chain/get_table_rows`, async (route) => {
+  const body = JSON.parse(route.request().postData() || '{}')
+  if (body.table === 'keys' && String(body.index_position) === 'secondary') {
+    return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ rows: [{ account: ACCOUNT, scheme: 3, pubkey: state.account.publicKey, nonce: 0 }], more: false, next_key: '' }) })
+  }
+  return route.continue()
+})
+const real = await (await fetch(`${ALCOR}/v1/chain/get_currency_balance`, { method: 'POST', body: JSON.stringify({ code: 'eosio.token', account: ACCOUNT }) })).json()
+await popup.click('#btn-refresh')
+await popup.waitForFunction((a) => document.getElementById('chain-account').textContent === a, ACCOUNT, { timeout: 30000 }).catch(() => undefined)
+await popup.waitForSelector('#balance-wrap:not(.hidden)', { timeout: 30000 }).catch(() => undefined)
+const shown = `${await popup.textContent('#balance-amount')} ${await popup.textContent('#balance-symbol')}`
+const expected = real.find((b) => b.endsWith(' HORN')) ?? '0.0000 HORN'
+const group = (a) => a.replace(/^(\d+)/, (i) => i.replace(/\B(?=(\d{3})+(?!\d))/g, ','))
+check('balance shows the account’s HORN as the chain has it', shown === group(expected), `${shown} (chain: ${real.join(', ') || 'none'})`)
+check('balance note names the source', (await popup.textContent('#balance-note')).startsWith('eosio.token · read'))
+if (process.env.SHOT) await popup.screenshot({ path: process.env.SHOT, clip: { x: 0, y: 0, width: 392, height: 560 } })
+await ctx.unroute(`${ALCOR}/v1/chain/get_table_rows`)
+
+// ---------- 3. Touch ID through a passkey ----------
+await popup.reload()
+await popup.waitForSelector('#view-main:not(.hidden)')
+await popup.waitForFunction(() => document.getElementById('touchid-status').textContent !== '…')
+check('Touch ID card shown, off, no password field in the popup (the window asks)', (await popup.isVisible('#touchid-card')) && (await popup.textContent('#touchid-status')) === 'off' && (await popup.isHidden('#touchid-pw-wrap')))
+check('it is called Touch ID on a Mac', process.platform !== 'darwin' || (await popup.textContent('#touchid-title')) === 'Touch ID', await popup.textContent('#touchid-title'))
+
+// the popup's button opens the Touch ID window
+const before = pages.length
+await popup.click('#btn-touchid')
+const t0 = Date.now()
+while (pages.length === before && Date.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 100))
+const opened = pages.slice(before).find((p) => p.url().includes('/bio.html'))
+check('Turn on opens the Touch ID window', !!opened && opened.url().endsWith('#enroll'), opened?.url())
+await opened?.close()
+
+// enroll in a tab that has the authenticator (a new window would get its own, empty one)
+const bio = await ctx.newPage()
+const auth = await withAuthenticator(bio)
+await bio.goto(ext('bio.html#enroll'))
+await bio.fill('#pw', 'wrong-password')
+await bio.click('#btn-enroll')
+await bio.waitForFunction(() => document.getElementById('error').textContent)
+const creds0 = (await auth.cdp.send('WebAuthn.getCredentials', { authenticatorId: auth.authenticatorId })).credentials
+check('a wrong password is refused before a passkey is made', creds0.length === 0, await bio.textContent('#error'))
+await bio.fill('#pw', PW)
+await bio.click('#btn-enroll')
+await bio.waitForFunction(() => !document.getElementById('view-done').classList.contains('hidden') || document.getElementById('error').textContent, null, { timeout: 30000 })
+check('Touch ID turned on', (await bio.textContent('#done-text')).includes('is on'), (await bio.textContent('#error')) || (await bio.textContent('#done-text')))
+const stored = await bio.evaluate(() => chrome.storage.local.get('bioWeb'))
+check('only the encrypted password is stored, not the password', !!stored.bioWeb?.ct && !JSON.stringify(stored).includes(PW), Object.keys(stored.bioWeb ?? {}).join(','))
+
+// lock, then the popup offers Touch ID; unlock with it
+await msg(popup, { kind: 'lock' })
+await popup.reload()
+await popup.waitForSelector('#view-locked:not(.hidden)')
+check('locked popup offers Unlock with Touch ID', await popup.isVisible('#btn-touchid-unlock'), await popup.textContent('#btn-touchid-unlock'))
+await bio.goto(ext('bio.html?again#unlock')) // a new document (a hash change alone does not reload); starts on load
+await bio.waitForFunction(() => !document.getElementById('view-done').classList.contains('hidden') || document.getElementById('error').textContent, null, { timeout: 30000 })
+check('Touch ID unlocks the wallet', (await msg(popup, { kind: 'state' })).result.unlocked, (await bio.textContent('#error')) || (await bio.textContent('#done-text')))
+
+// a locked wallet asked by a site: the approval window's Touch ID button
+await msg(popup, { kind: 'lock' })
+const site = createServer((_, res) => res.end('<!doctype html><title>dapp</title><p id="log">ready</p>'))
+await new Promise((ok) => site.listen(0, '127.0.0.1', ok))
+const dapp = await ctx.newPage()
+await dapp.goto(`http://127.0.0.1:${site.address().port}/`)
+const asked = dapp.evaluate(async (rdns) => {
+  const provider = await new Promise((resolve, reject) => {
+    window.addEventListener('eip6963:announceProvider', (e) => e.detail?.info?.rdns === rdns && resolve(e.detail.provider))
+    window.dispatchEvent(new Event('eip6963:requestProvider'))
+    setTimeout(() => reject(new Error('no provider')), 3000)
+  })
+  try {
+    return { result: await provider.request({ method: 'pq_requestAccounts', params: [] }) }
+  } catch (e) {
+    return { error: String(e.message) }
+  }
+}, RDNS)
+let approval
+for (let i = 0; i < 100 && !approval; i++) {
+  approval = pages.find((p) => p.url().includes('/approve.html'))
+  if (!approval) await new Promise((r) => setTimeout(r, 100))
+}
+// the same approval in the tab with the authenticator
+await bio.goto(approval.url())
+await bio.waitForSelector('#btn-approve-touchid:not(.hidden)', { timeout: 10000 }).catch(() => undefined)
+check('approval window offers Connect with Touch ID', (await bio.textContent('#btn-approve-touchid')).startsWith('Connect with'), await bio.textContent('#btn-approve-touchid'))
+await bio.click('#btn-approve-touchid')
+const got = await asked
+check('connected after Touch ID in the approval window', got.result?.[0]?.publicKey === state.account.publicKey, got.error ?? '')
+site.close()
+
+// turn it off from the popup
+await popup.reload()
+await popup.waitForSelector('#view-main:not(.hidden)')
+await popup.waitForFunction(() => document.getElementById('touchid-status').textContent === 'on')
+await popup.click('#btn-touchid')
+await popup.waitForFunction(() => document.getElementById('touchid-status').textContent === 'off', null, { timeout: 10000 }).catch(() => undefined)
+const after = await popup.evaluate(() => chrome.storage.local.get('bioWeb'))
+check('Turn off deletes the encrypted password', !after.bioWeb && (await popup.textContent('#touchid-status')) === 'off')
+
+await ctx.close()
+rmSync(dir, { recursive: true, force: true })
+console.log(failed ? `${failed} failed` : 'all passed')
+process.exit(failed ? 1 : 0)

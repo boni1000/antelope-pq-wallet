@@ -42,17 +42,24 @@
   </section>
 
   <section id="view-main" class="hidden" style="display:grid;gap:12px">
+    <div class="card account-card">
+      <label>Network<select id="network"></select></label>
+      <div class="row account-row">
+        <span>Account <span id="chain-account" class="mono">…</span></span>
+        <button id="btn-refresh" class="alt small" title="Read the balance again" aria-label="Refresh">↻</button>
+      </div>
+      <div id="balance-wrap" class="hidden">
+        <p class="balance"><span id="balance-amount"></span> <span id="balance-symbol"></span></p>
+        <ul id="tokens" class="tokens"></ul>
+      </div>
+      <p id="balance-note" class="muted"></p>
+      <div class="row"><button id="btn-faucet" class="alt">Create a test account</button></div>
+      <p id="faucet-note" class="muted">A test account has no classical key: only this wallet's post-quantum key can act for it.</p>
+    </div>
     <div class="card">
       <h2>Key</h2>
       <p><span id="keyname">ML-DSA-65</span> · <span id="fingerprint" class="mono"></span></p>
       <div class="row"><button id="btn-copy" class="alt">Copy public key</button><span id="copied" class="muted"></span></div>
-    </div>
-    <div class="card">
-      <h2>Account</h2>
-      <label>Network<select id="network"></select></label>
-      <p>On chain: <span id="chain-account" class="mono">…</span></p>
-      <div class="row"><button id="btn-faucet" class="alt">Create a test account</button></div>
-      <p class="muted">A test account has no classical key: only this wallet's post-quantum key can act for it.</p>
     </div>
     <div class="card">
       <h2>Hybrid with K1</h2>
@@ -69,11 +76,11 @@
       <p class="muted">Registers the new key with pqauth on every network where this wallet has an account, signed with the current key (and K1 while the hybrid is on). Same recovery phrase. Falcon here is Falcon Round 3, not the final FN-DSA standard: for testing.</p>
     </div>
     <div id="touchid-card" class="card hidden">
-      <h2>Touch ID</h2>
+      <h2 id="touchid-title">Touch ID</h2>
       <p>Status: <span id="touchid-status" class="mono">…</span></p>
       <label id="touchid-pw-wrap">Wallet password<input type="password" id="touchid-pw" autocomplete="current-password"></label>
       <div class="row"><button id="btn-touchid" class="alt">Turn on</button></div>
-      <p class="muted">Unlock with a fingerprint instead of the password. The password stays in the macOS keychain and is released only after Touch ID. Adding or removing a fingerprint turns this off.</p>
+      <p id="touchid-note" class="muted">Unlock with a fingerprint instead of the password. The password stays in the macOS keychain and is released only after Touch ID. Adding or removing a fingerprint turns this off.</p>
     </div>
     <div class="card">
       <h2>Connected sites</h2>

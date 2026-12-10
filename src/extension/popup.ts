@@ -1,5 +1,7 @@
-// Popup: create or restore the wallet, unlock, see the key and its account, make a test account, manage sites.
-import { ext, type Network, type WalletAccount } from './shared.js'
+// Popup: create or restore the wallet, unlock, see the account and its balance, the key, make a test account, manage
+// sites.
+import { ext, type BioStatus, type ChainAccountView, type Network, type WalletAccount } from './shared.js'
+import { bioLabel, platformAvailable } from './webauthn.js'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const views = ['view-new', 'view-create', 'view-restore', 'view-locked', 'view-main']
@@ -29,7 +31,7 @@ interface State {
   account?: WalletAccount
   connected: string[]
   networks: Network[]
-  touchId: { available: boolean; on: boolean }
+  touchId: BioStatus
 }
 let state: State
 
@@ -37,11 +39,12 @@ async function refresh() {
   state = await call<State>({ kind: 'state' })
   if (!state.hasVault) return show('view-new')
   if (!state.unlocked) {
+    $('btn-touchid-unlock').textContent = `Unlock with ${state.touchId.method === 'native' ? 'Touch ID' : bioLabel()}`
     $('btn-touchid-unlock').classList.toggle('hidden', !state.touchId.on)
     return show('view-locked')
   }
   show('view-main')
-  showTouchId()
+  await showTouchId()
   $('fingerprint').textContent = state.account!.fingerprint
   $('keyname').textContent = state.account!.keyName
   showKeyTypes()
@@ -70,19 +73,74 @@ async function refresh() {
   await showChainAccount()
 }
 
+/** "1010609.3315 HORN" -> ["1,010,609.3315", "HORN"] */
+function splitAsset(a: string): [string, string] {
+  const [amount = '', symbol = ''] = a.trim().split(/\s+/)
+  const [int, frac] = amount.split('.')
+  const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  return [frac === undefined ? grouped : `${grouped}.${frac}`, symbol]
+}
+
+let accountSeq = 0
 async function showChainAccount() {
+  const seq = ++accountSeq // a slower answer for a network switched away from is dropped
+  const network = $<HTMLSelectElement>('network').value
   $('chain-account').textContent = '…'
+  $('balance-note').textContent = ''
   // Only networks with a faucet can create an account from here
-  const net = state.networks.find((n) => n.id === $<HTMLSelectElement>('network').value)
+  const net = state.networks.find((n) => n.id === network)
   $('btn-faucet').classList.toggle('hidden', !net?.faucet)
+  $('faucet-note').classList.toggle('hidden', !net?.faucet)
   try {
-    const r = await call<{ account: string | null; hybrid: boolean }>({ kind: 'chainAccount', network: $<HTMLSelectElement>('network').value })
+    const r = await call<ChainAccountView>({ kind: 'chainAccount', network })
+    if (seq !== accountSeq) return
     $('chain-account').textContent = r.account ?? 'none yet'
     $<HTMLButtonElement>('btn-faucet').disabled = !!r.account
     showHybrid(r.account ? r.hybrid : undefined)
+    showBalances(r)
   } catch (e) {
+    if (seq !== accountSeq) return
     $('chain-account').textContent = `unreachable (${(e as Error).message})`
+    $('balance-wrap').classList.add('hidden')
   }
+}
+
+/** MetaMask style: the core token big, the account's other eosio.token tokens under it. */
+function showBalances(r: ChainAccountView) {
+  const wrap = $('balance-wrap')
+  if (!r.account) {
+    wrap.classList.add('hidden')
+    $('balance-note').textContent = `No account for this key on ${r.network} yet.`
+    return
+  }
+  if (r.balanceError) {
+    wrap.classList.add('hidden')
+    $('balance-note').textContent = `Balance not read: ${r.balanceError}`
+    return
+  }
+  const coreSymbol = r.core?.split(' ')[1]
+  // the core token, even at zero; on a chain without the system contract, the first token it has
+  const main = r.balances.find((b) => b.endsWith(` ${coreSymbol}`)) ?? (coreSymbol ? r.core : r.balances[0]) ?? '0'
+  const [amount, symbol] = splitAsset(main)
+  $('balance-amount').textContent = amount
+  $('balance-symbol').textContent = symbol
+  const ul = $('tokens')
+  ul.replaceChildren(
+    ...r.balances
+      .filter((b) => b !== main)
+      .map((b) => {
+        const [a, s] = splitAsset(b)
+        const li = document.createElement('li')
+        const x = document.createElement('span')
+        x.textContent = a
+        const y = document.createElement('span')
+        y.textContent = s
+        li.append(x, y)
+        return li
+      })
+  )
+  wrap.classList.remove('hidden')
+  $('balance-note').textContent = `eosio.token · read ${new Date().toLocaleTimeString()}`
 }
 
 let hybridOn = false
@@ -104,12 +162,26 @@ function showKeyTypes() {
   sel.replaceChildren(...KEY_TYPES.filter(([l]) => l !== state.account!.level).map(([l, label]) => new Option(label, String(l))))
 }
 
-function showTouchId() {
+async function showTouchId() {
   const t = state.touchId
-  $('touchid-card').classList.toggle('hidden', !t.available && !t.on)
+  const web = t.method === 'web'
+  const name = web ? bioLabel() : 'Touch ID'
+  const available = web ? await platformAvailable() : t.available
+  $('touchid-card').classList.toggle('hidden', !available && !t.on)
+  $('touchid-title').textContent = name
   $('touchid-status').textContent = t.on ? 'on' : 'off'
-  $('touchid-pw-wrap').classList.toggle('hidden', t.on)
+  // web: the password is typed in the Touch ID window, which makes the passkey
+  $('touchid-pw-wrap').classList.toggle('hidden', t.on || web)
   $('btn-touchid').textContent = t.on ? 'Turn off' : 'Turn on'
+  $('touchid-note').textContent = web
+    ? `Unlock with ${name} instead of the password. Your browser keeps a passkey for this wallet; its secret, released only after ${name}, encrypts the password stored here. Turning it off deletes the encrypted password; the passkey itself stays in your browser's password manager until you delete it there.`
+    : 'Unlock with a fingerprint instead of the password. The password stays in the macOS keychain and is released only after Touch ID. Adding or removing a fingerprint turns this off.'
+}
+
+/** Touch ID through a passkey runs in a window of its own: the toolbar popup can close when the prompt takes focus. */
+function openBioWindow(mode: 'enroll' | 'unlock') {
+  const url = ext.runtime.getURL(`bio.html#${mode}`)
+  ext.windows.create({ url, type: 'popup', width: 420, height: 380 }).catch(() => ext.tabs.create({ url }))
 }
 
 function checkPasswords(a: string, b: string) {
@@ -174,6 +246,7 @@ $('unlock-pw').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') $('btn-unlock').click()
 })
 $('btn-touchid-unlock').onclick = async () => {
+  if (state.touchId.method === 'web') return openBioWindow('unlock')
   try {
     await call({ kind: 'touchIdUnlock' })
     await refresh()
@@ -182,6 +255,7 @@ $('btn-touchid-unlock').onclick = async () => {
   }
 }
 $('btn-touchid').onclick = async () => {
+  if (state.touchId.method === 'web' && !state.touchId.on) return openBioWindow('enroll')
   try {
     $<HTMLButtonElement>('btn-touchid').disabled = true
     if (state.touchId.on) await call({ kind: 'touchIdOff' })
@@ -226,11 +300,13 @@ $('btn-copy').onclick = async () => {
   }
 }
 $('network').onchange = () => showChainAccount()
+$('btn-refresh').onclick = () => showChainAccount()
 $('btn-faucet').onclick = async () => {
   try {
     $<HTMLButtonElement>('btn-faucet').disabled = true
     const r = await call<{ account: string }>({ kind: 'faucet', network: $<HTMLSelectElement>('network').value })
     $('chain-account').textContent = r.account
+    setTimeout(() => showChainAccount().catch(fail), 1500) // balance, once the new account is in a block
   } catch (e) {
     $<HTMLButtonElement>('btn-faucet').disabled = false
     fail(e)

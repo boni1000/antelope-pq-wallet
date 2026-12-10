@@ -95,8 +95,31 @@ export interface ApprovalView {
   text?: string
   /** The account uses the hybrid: the K1 key signs as well */
   hybrid?: boolean
-  /** Touch ID can unlock the wallet (Safari app only) */
+  /** Touch ID can unlock the wallet */
   touchId?: boolean
+  /** ... through a passkey in this page (Chrome, Edge), not through the Safari app */
+  touchIdWeb?: boolean
+}
+
+/** Touch ID state: the Safari app's keychain ("native"), or a passkey with WebAuthn PRF ("web", other browsers). */
+export interface BioStatus {
+  method: 'native' | 'web'
+  /** native: the Mac has Touch ID and the app answers. web: always true here, the page checks the device. */
+  available: boolean
+  on: boolean
+}
+
+/** What the popup shows for the account on one network. */
+export interface ChainAccountView {
+  account: string | null
+  network: string
+  hybrid: boolean
+  /** eosio.token balances of the account, e.g. ["9.3000 HORN"]; empty when it holds none */
+  balances: string[]
+  /** The chain's core token with its precision, e.g. "0.0000 HORN", when the chain has the system contract */
+  core?: string
+  /** Why the balances could not be read, if they could not */
+  balanceError?: string
 }
 
 export const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')

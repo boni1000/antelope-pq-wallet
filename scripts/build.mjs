@@ -17,6 +17,7 @@ await build({
     inpage: r('src/extension/inpage.ts'),
     popup: r('src/extension/popup.ts'),
     approve: r('src/extension/approve.ts'),
+    bio: r('src/extension/bio.ts'),
   },
   outdir: out,
   format: 'iife',

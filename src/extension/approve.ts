@@ -1,5 +1,6 @@
 // Approval window: shows what a page asks for, decoded by the wallet itself, and returns the user's answer.
 import { ext, type ApprovalView } from './shared.js'
+import { bioLabel, recoverPassword, type BioRecord } from './webauthn.js'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const id = location.hash.slice(1)
@@ -23,8 +24,11 @@ function el(tag: string, text?: string, cls?: string) {
   return e
 }
 
+let touchIdWeb = false
 async function load() {
   const v = await call<ApprovalView>({ kind: 'getApproval', id })
+  touchIdWeb = !!v.touchIdWeb
+  const bio = touchIdWeb ? bioLabel() : 'Touch ID'
   $('origin').textContent = v.origin
   $('pw-wrap').classList.toggle('hidden', !v.locked)
   $('btn-approve-touchid').classList.toggle('hidden', !(v.locked && v.touchId))
@@ -34,7 +38,7 @@ async function load() {
     body.append(el('p', 'The site will see this wallet’s public key and can ask it to sign. Every signature needs your approval here.'))
     if (v.fingerprint) body.append(el('p', `Key ${v.fingerprint}`, 'mono'))
     $('btn-approve').textContent = 'Connect'
-    $('btn-approve-touchid').textContent = 'Connect with Touch ID'
+    $('btn-approve-touchid').textContent = `Connect with ${bio}`
   } else {
     $('title').textContent = 'Sign these actions?'
     const head = el('div', undefined, 'card')
@@ -52,7 +56,7 @@ async function load() {
     t.append(el('summary', 'Exact text that will be signed'), el('pre', v.text))
     body.append(t)
     $('btn-approve').textContent = 'Sign'
-    $('btn-approve-touchid').textContent = 'Sign with Touch ID'
+    $('btn-approve-touchid').textContent = `Sign with ${bio}`
   }
 }
 
@@ -60,7 +64,14 @@ const buttons = () => ['btn-approve', 'btn-approve-touchid', 'btn-reject'].map((
 async function answer(approve: boolean, touchId = false) {
   try {
     for (const b of buttons()) b.disabled = true
-    const password = approve && !touchId ? $<HTMLInputElement>('pw').value || undefined : undefined
+    let password = approve && !touchId ? $<HTMLInputElement>('pw').value || undefined : undefined
+    if (approve && touchId && touchIdWeb) {
+      // passkey in this window (Chrome, Edge): the fingerprint releases the password, which unlocks as if typed
+      const record = await call<BioRecord | null>({ kind: 'bioWebGet' })
+      if (!record) throw new Error(`${bioLabel()} is not on for this wallet`)
+      password = await recoverPassword(record)
+      touchId = false
+    }
     await call({ kind: 'resolveApproval', id, approve, password, touchId: approve && touchId })
     window.close()
   } catch (e) {

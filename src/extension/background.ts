@@ -28,7 +28,8 @@ import {
   type PqPayload,
   type SealedVault,
 } from '../core/index.js'
-import { NETWORKS, ext, hex, type ApprovalView, type Network, type WalletAccount } from './shared.js'
+import { NETWORKS, ext, hex, type ApprovalView, type BioStatus, type ChainAccountView, type Network, type WalletAccount } from './shared.js'
+import type { BioRecord } from './webauthn.js'
 
 const AUTO_LOCK_MS = 15 * 60 * 1000
 
@@ -127,10 +128,25 @@ async function saveVault(v: SealedVault) {
   await ext.storage.local.set({ vault: v })
   await native({ cmd: 'save', vault: v })
 }
-// ---------- Touch ID (Safari only): the native side keeps the password in the keychain behind a fingerprint ----------
-async function bioStatus(): Promise<{ available: boolean; on: boolean }> {
-  const r = await native({ cmd: 'bioStatus' })
-  return { available: !!r?.available, on: !!r?.on }
+// ---------- Touch ID ----------
+// Safari: the app's native side keeps the password in the keychain behind a fingerprint. Other browsers (Chrome, Edge):
+// a passkey with the WebAuthn PRF extension, used by the extension's pages (webauthn.ts); the worker keeps only the
+// password encrypted with the passkey's secret ("bioWeb" in storage.local).
+async function bioStatus(): Promise<BioStatus> {
+  if (nativeSend) {
+    const r = await native({ cmd: 'bioStatus' })
+    return { method: 'native', available: !!r?.available, on: !!r?.on }
+  }
+  return { method: 'web', available: true, on: !!(await bioWeb()) }
+}
+async function bioWeb(): Promise<BioRecord | null> {
+  return ((await ext.storage.local.get('bioWeb')).bioWeb as BioRecord | undefined) ?? null
+}
+function checkBioRecord(r: unknown): BioRecord {
+  const x = r as BioRecord
+  const isHex = (s: unknown, n?: number) => typeof s === 'string' && /^([0-9a-f]{2})+$/.test(s) && (n === undefined || s.length === 2 * n)
+  if (!x || x.v !== 1 || !isHex(x.credentialId) || !isHex(x.salt, 32) || !isHex(x.iv, 12) || !isHex(x.ct)) throw new Error('Not a Touch ID record')
+  return { v: 1, credentialId: x.credentialId, salt: x.salt, iv: x.iv, ct: x.ct }
 }
 /** Native call that reports its error instead of hiding it (Touch ID cancelled, fingerprints changed, ...). */
 async function nativeOrThrow(message: object, ms = 60_000): Promise<Record<string, unknown>> {
@@ -221,6 +237,27 @@ async function hybridRow(n: Network, account: string): Promise<PublicKey | undef
   const r = await client(n).v1.chain.get_table_rows({ code: n.contract, scope: n.contract, table: 'hybrid', lower_bound: account as never, upper_bound: account as never, limit: 1 })
   const row = r.rows[0] as { account: string; key: string } | undefined
   return row && String(row.account) === account ? PublicKey.from(row.key) : undefined
+}
+
+/** The core token of a chain with the system contract, as "0.0000 HORN" (from the RAM market's quote balance). */
+const coreCache = new Map<string, string | null>()
+async function coreZero(n: Network): Promise<string | undefined> {
+  if (!coreCache.has(n.id)) {
+    try {
+      const r = await client(n).v1.chain.get_table_rows({ code: 'eosio', scope: 'eosio', table: 'rammarket', limit: 1 })
+      const quote = String((r.rows[0] as { quote?: { balance?: string } } | undefined)?.quote?.balance ?? '')
+      const m = /^-?\d+(?:\.(\d+))? ([A-Z]{1,7})$/.exec(quote)
+      coreCache.set(n.id, m ? `${m[1] ? `0.${'0'.repeat(m[1].length)}` : '0'} ${m[2]}` : null)
+    } catch {
+      return undefined // try again next time
+    }
+  }
+  return coreCache.get(n.id) ?? undefined
+}
+
+/** The account's eosio.token balances, as the chain writes them ("9.3000 HORN"). */
+async function balancesOf(n: Network, account: string): Promise<string[]> {
+  return (await client(n).v1.chain.get_currency_balance('eosio.token', account)).map(String)
 }
 
 async function accountForKey(n: Network, publicKey: string): Promise<string | undefined> {
@@ -474,6 +511,7 @@ async function control(msg: Record<string, unknown>): Promise<unknown> {
       if (!isValidMnemonic(mnemonic)) throw new Error('Not a valid 24-word recovery phrase')
       if (await getVault()) throw new Error('A wallet already exists')
       const level = await levelForPhrase(mnemonic)
+      await ext.storage.local.remove('bioWeb') // a Touch ID record left from an earlier wallet holds another password
       await saveVault(await sealVault({ mnemonic, accounts: [0], level }, String(msg.password)))
       await unlock(String(msg.password))
       return {}
@@ -490,6 +528,7 @@ async function control(msg: Record<string, unknown>): Promise<unknown> {
       await bioUnlock()
       return {}
     case 'touchIdOn': {
+      // Safari app; other browsers turn it on in bio.html (bioWebSave)
       // the password must open the vault before it is kept
       const v = await getVault()
       if (!v) throw new Error('No wallet yet')
@@ -498,8 +537,25 @@ async function control(msg: Record<string, unknown>): Promise<unknown> {
       return {}
     }
     case 'touchIdOff':
-      await nativeOrThrow({ cmd: 'bioDelete' })
+      if (nativeSend) await nativeOrThrow({ cmd: 'bioDelete' })
+      else await ext.storage.local.remove('bioWeb')
       return {}
+    case 'checkPassword': {
+      const v = await getVault()
+      if (!v) throw new Error('No wallet yet')
+      await openVault(v, String(msg.password))
+      return {}
+    }
+    case 'bioWebGet':
+      return await bioWeb()
+    case 'bioWebSave': {
+      // the encrypted password is kept only if the password itself opens the vault
+      const v = await getVault()
+      if (!v) throw new Error('No wallet yet')
+      await openVault(v, String(msg.password))
+      await ext.storage.local.set({ bioWeb: checkBioRecord(msg.record) })
+      return {}
+    }
     case 'disconnect': {
       const c = await connected()
       delete c[String(msg.origin)]
@@ -511,7 +567,14 @@ async function control(msg: Record<string, unknown>): Promise<unknown> {
       if (!s) throw new Error('Locked')
       const n = NETWORKS.find((x) => x.id === msg.network) ?? NETWORKS[0]
       const account = (await accountForKey(n, walletAccount(s).publicKey)) ?? null
-      return { account, network: n.name, hybrid: account ? !!(await hybridRow(n, account)) : false }
+      const view: ChainAccountView = { account, network: n.name, hybrid: false, balances: [], core: await coreZero(n) }
+      if (account) {
+        const [hybrid, balances] = await Promise.allSettled([hybridRow(n, account), balancesOf(n, account)])
+        view.hybrid = hybrid.status === 'fulfilled' && !!hybrid.value
+        if (balances.status === 'fulfilled') view.balances = balances.value
+        else view.balanceError = String((balances.reason as Error)?.message ?? balances.reason)
+      }
+      return view
     }
     case 'hybrid':
       return { hybrid: await setHybrid(String(msg.network), !!msg.on) }
@@ -528,7 +591,8 @@ async function control(msg: Record<string, unknown>): Promise<unknown> {
     case 'getApproval': {
       const p = pending.get(String(msg.id))
       if (!p) throw new Error('This request is no longer waiting')
-      return { ...p.view, locked: !(await getUnlocked()), touchId: (await bioStatus()).on }
+      const bio = await bioStatus()
+      return { ...p.view, locked: !(await getUnlocked()), touchId: bio.on, touchIdWeb: bio.on && bio.method === 'web' }
     }
     case 'resolveApproval': {
       if (msg.approve && msg.password) await unlock(String(msg.password))
