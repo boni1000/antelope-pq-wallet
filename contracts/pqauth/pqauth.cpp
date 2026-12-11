@@ -18,6 +18,11 @@
 //       SHA-256 digest (Falcon-512 is NIST category 1, like ML-DSA-44). Key 897 bytes.
 //    5  Falcon-1024 (Round 3, padded 1280-byte signatures), over the text itself, SHA-512 digest (category 5).
 //       Key 1793 bytes.
+//    6  HSS / LMS (RFC 8554, NIST SP 800-208), SHA-256, n = 32, L = 1 or 2 levels, over the text itself, SHA-256
+//       digest. A stateful hash-based key: each leaf (one-time key) may sign once. The contract keeps, per key, the
+//       next unused leaf index (table lmsstate, keyed by the key's hash, never reset or erased, so registering the
+//       same key again does not reset it) and refuses any lower index; the key's last leaf may only sign a key
+//       rotation (a single pqauth::regkey for the account). Key 60 bytes; hss_verify.hpp. Experimental.
 //
 // Optional hybrid: an account can also register a classical key (K1 from the wallet). Then exec needs a second
 // signature, by that key over sha256(text), so the actions stay safe while either ML-DSA or K1 holds. Once the
@@ -28,6 +33,8 @@
 #include <eosio/eosio.hpp>
 #include <eosio/singleton.hpp>
 #include <eosio/system.hpp>
+
+#include "hss_verify.hpp"
 
 #include <string>
 #include <tuple>
@@ -59,6 +66,7 @@ class [[eosio::contract("pqauth")]] pqauth : public contract {
    static constexpr uint8_t MLDSA65 = 3;
    static constexpr uint8_t FALCON512 = 4;
    static constexpr uint8_t FALCON1024 = 5;
+   static constexpr uint8_t HSS_LMS = 6;
    static constexpr uint32_t MAX_LIFETIME = 3600;   // seconds, as the chain's max_transaction_lifetime
    static constexpr size_t MAX_ACTIONS = 8;
 
@@ -87,6 +95,22 @@ class [[eosio::contract("pqauth")]] pqauth : public contract {
    };
    using hybrid_t = multi_index<"hybrid"_n, hybridkey>;
 
+   // Scheme 6 (HSS / LMS): the next unused leaf of a key. id = the first 8 bytes of keyhash; the row is created when the
+   // key is first registered (the account pays, about 0.2 KB) and is never erased.
+   struct [[eosio::table]] lmsstate {
+      uint64_t    id;
+      checksum256 keyhash;
+      uint64_t    next;
+      uint64_t primary_key() const { return id; }
+   };
+   using lms_t = multi_index<"lmsstate"_n, lmsstate>;
+   static uint64_t lms_id(const checksum256& h) {
+      const auto b = h.extract_as_byte_array();
+      uint64_t v = 0;
+      for (int i = 0; i < 8; i++) v = (v << 8) | b[i];
+      return v;
+   }
+
    // Set once by the contract account: signatures name the chain, so they cannot be replayed on another chain.
    [[eosio::action]] void init(const checksum256& chain_id) {
       require_auth(get_self());
@@ -103,7 +127,8 @@ class [[eosio::contract("pqauth")]] pqauth : public contract {
       require_auth(account);
       check((scheme == MLDSA44 && pubkey.size() == 1312) || (scheme == QRL_MLDSA87 && pubkey.size() == 2592) ||
                (scheme == MLDSA65 && pubkey.size() == 1952) || (scheme == FALCON512 && pubkey.size() == 897) ||
-               (scheme == FALCON1024 && pubkey.size() == 1793),
+               (scheme == FALCON1024 && pubkey.size() == 1793) ||
+               (scheme == HSS_LMS && hss::pub_ok(u8(pubkey.data()), pubkey.size())),
             "unknown scheme or wrong public key size");
       keys_t keys(get_self(), get_self().value);
       const checksum256 h = sha256(pubkey.data(), pubkey.size());
@@ -115,6 +140,12 @@ class [[eosio::contract("pqauth")]] pqauth : public contract {
          keys.emplace(account, [&](auto& k) { k.account = account; k.scheme = scheme; k.pubkey = pubkey; k.nonce = 0; k.keyhash = h; });
       else
          keys.modify(it, account, [&](auto& k) { k.scheme = scheme; k.pubkey = pubkey; k.keyhash = h; });
+      if (scheme == HSS_LMS) {   // first registration of this key: its counter starts at 0; later ones keep it
+         lms_t st(get_self(), get_self().value);
+         auto sit = st.find(lms_id(h));
+         if (sit == st.end()) st.emplace(account, [&](auto& r) { r.id = lms_id(h); r.keyhash = h; r.next = 0; });
+         else check(sit->keyhash == h, "LMS key id collision");
+      }
 
       if (hybrid_key.has_value()) {
          hybrid_t hy(get_self(), get_self().value);
@@ -165,6 +196,7 @@ class [[eosio::contract("pqauth")]] pqauth : public contract {
       else add_hex(sha256(packed.data(), packed.size()).extract_as_byte_array());
 
       int r = -1;
+      uint64_t lms_index = 0;
       if (k.scheme == MLDSA44) {
          check(sig.size() == 2420, "ML-DSA-44 signature must be 2420 bytes");
          r = PQCP_MLDSA_NATIVE_MLDSA44_verify(u8(sig.data()), u8(text.data()), text.size(), nullptr, 0, u8(k.pubkey.data()));
@@ -184,6 +216,20 @@ class [[eosio::contract("pqauth")]] pqauth : public contract {
          pq_keccak256(u8(m.data()), m.size(), h);
          static const uint8_t ctx[4] = {'Z', 'O', 'N', 'D'};
          r = PQCP_MLDSA_NATIVE_MLDSA87_verify(u8(sig.data()), h, sizeof h, ctx, sizeof ctx, u8(k.pubkey.data()));
+      } else if (k.scheme == HSS_LMS) {
+         uint64_t capacity = 0;
+         check(hss::shape(u8(k.pubkey.data()), k.pubkey.size(), u8(sig.data()), sig.size(), lms_index, capacity),
+               "LMS signature malformed or not for this key's types");
+         lms_t st(get_self(), get_self().value);
+         const auto& s = st.get(lms_id(k.keyhash), "no LMS state for this key");
+         check(s.keyhash == k.keyhash, "LMS key id collision");
+         check(s.next < capacity, "LMS key exhausted: register a new key");
+         check(lms_index >= s.next, "LMS one-time key already used (index below the next unused one)");
+         check(lms_index + 1 < capacity || is_own_regkey(account, actions),
+               "the last LMS one-time key may only sign a key rotation (pqauth::regkey)");
+         uint64_t idx2 = 0, cap2 = 0;
+         r = hss::verify(u8(k.pubkey.data()), k.pubkey.size(), u8(text.data()), text.size(), u8(sig.data()), sig.size(),
+                         idx2, cap2) ? 0 : -1;
       }
       check(r == 0, "post-quantum signature check failed");
 
@@ -193,7 +239,21 @@ class [[eosio::contract("pqauth")]] pqauth : public contract {
          assert_recover_key(sha256(text.data(), text.size()), hybrid_sig.value(), hit->key);
       }
 
+      if (k.scheme == HSS_LMS) {   // this leaf and every lower one are used up
+         lms_t st(get_self(), get_self().value);
+         st.modify(st.find(lms_id(k.keyhash)), same_payer, [&](auto& s) { s.next = lms_index + 1; });
+      }
       keys.modify(k, same_payer, [&](auto& row) { row.nonce++; });
       for (const auto& a : actions) a.send();
+   }
+
+ private:
+   // exactly one action: this contract's regkey for this account
+   bool is_own_regkey(name account, const std::vector<action>& actions) const {
+      if (actions.size() != 1 || actions[0].account != get_self() || actions[0].name != "regkey"_n || actions[0].data.size() < 8)
+         return false;
+      uint64_t v = 0;
+      memcpy(&v, actions[0].data.data(), 8);   // the first field, name account, little-endian like the chain
+      return v == account.value;
    }
 };
