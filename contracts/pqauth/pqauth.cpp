@@ -112,9 +112,12 @@ class [[eosio::contract("pqauth")]] pqauth : public contract {
    }
 
    // Set once by the contract account: signatures name the chain, so they cannot be replayed on another chain.
+   // A second call is refused: another chain id would make the signatures of every registered key fail.
    [[eosio::action]] void init(const checksum256& chain_id) {
       require_auth(get_self());
-      config_t(get_self(), get_self().value).set(config{chain_id}, get_self());
+      config_t cfg(get_self(), get_self().value);
+      check(!cfg.exists(), "the chain id is already set");
+      cfg.set(config{chain_id}, get_self());
    }
 
    // Register or replace the account's key. The account pays the RAM (about 1.5 / 2.1 / 2.8 KB for ML-DSA-44 / 65 / 87,
