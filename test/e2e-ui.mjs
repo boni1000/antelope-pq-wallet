@@ -216,5 +216,83 @@ rmSync(dir, { recursive: true, force: true })
   rmSync(dir2, { recursive: true, force: true })
 }
 
+// ---------- 5. the account list follows the network ----------
+// Two wallet accounts, both with a chain account on Alcor, only the first one on SCPDx. The keys-by-hash lookups are
+// answered here (by existing accounts); everything else goes to the real chains.
+{
+  const SCPDX = 'https://scpdx.blockchain2.uni-plovdiv.net'
+  const { createHash } = await import('node:crypto')
+  const dir3 = mkdtempSync(join(tmpdir(), 'pqw-ui-net-'))
+  const ctx3 = await chromium.launchPersistentContext(dir3, {
+    channel: 'chromium', headless: process.env.HEADED ? false : true, args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
+  })
+  const sw3 = ctx3.serviceWorkers()[0] ?? (await ctx3.waitForEvent('serviceworker'))
+  const p3 = await ctx3.newPage()
+  const onChain = { [ALCOR]: {}, [SCPDX]: {} } // sha256 of the public key -> { account, pubkey }
+  let silent = ''
+  for (const api of [ALCOR, SCPDX]) {
+    await ctx3.route(`${api}/v1/chain/get_table_rows`, async (route) => {
+      const body = JSON.parse(route.request().postData() || '{}')
+      if (body.table !== 'keys' || String(body.index_position) !== 'secondary') return route.continue()
+      if (silent === api) return route.abort()
+      const hit = onChain[api][String(body.lower_bound)]
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ rows: hit ? [{ ...hit, scheme: 3, nonce: 0 }] : [], more: false, next_key: '' }) })
+    })
+  }
+  const t3 = (i) => p3.textContent(`#${i}`)
+  const settled = () => p3.waitForFunction(() => document.getElementById('chain-account').textContent !== '…', null, { timeout: 30000 })
+  const here = () => p3.locator('#account-list strong').allTextContents()
+  const elsewhere = () => p3.locator('#account-list-none strong').allTextContents()
+  const openList = async () => {
+    await p3.click('#btn-accounts')
+    await p3.waitForFunction(() => ![...document.querySelectorAll('#account-list .who span')].some((x) => x.textContent.endsWith('…')), null, { timeout: 30000 })
+  }
+  await p3.goto(`chrome-extension://${new URL(sw3.url()).host}/popup.html`)
+  await p3.click('#btn-create')
+  await p3.check('#saved')
+  await p3.fill('#pw1', PW)
+  await p3.fill('#pw2', PW)
+  await p3.click('#btn-create-confirm')
+  await p3.waitForSelector('#view-main:not(.hidden)', { timeout: 60000 })
+  await msg(p3, { kind: 'addAccount', name: 'Second' })
+  const [one, two] = (await msg(p3, { kind: 'state' })).result.accounts
+  const sha = (h) => createHash('sha256').update(Buffer.from(h, 'hex')).digest('hex')
+  onChain[ALCOR][sha(one.publicKey)] = onChain[SCPDX][sha(one.publicKey)] = { account: 'scpdx', pubkey: one.publicKey }
+  onChain[ALCOR][sha(two.publicKey)] = { account: 'pqbonitest11', pubkey: two.publicKey }
+  await p3.reload()
+  await p3.waitForSelector('#view-main:not(.hidden)')
+  await p3.selectOption('#network', 'alcor-testnet')
+  await p3.waitForFunction(() => document.getElementById('chain-account').textContent === 'pqbonitest11', null, { timeout: 30000 }).catch(() => undefined)
+  await openList()
+  check('network list: both accounts on Alcor', (await t3('accounts-title')) === 'Accounts on Alcor testnet' && (await here()).join() === 'Account 1,Second' && (await p3.isHidden('#accounts-none')), (await here()).join())
+  await p3.click('#view-accounts [data-back]')
+
+  await p3.selectOption('#network', 'scpdx')
+  await p3.waitForFunction(() => document.getElementById('account-name').textContent === 'Account 1', null, { timeout: 30000 }).catch(() => undefined)
+  await settled()
+  check('switching to SCPDx shows the account that is there', (await t3('account-name')) === 'Account 1' && (await t3('chain-account')) === 'scpdx', `${await t3('account-name')}: ${await t3('chain-account')}`)
+  await openList()
+  check('its list has only that account; the other one is in a closed group', (await here()).join() === 'Account 1' && (await elsewhere()).join() === 'Second' && (await t3('accounts-none-title')) === 'Not on SCPDx yet (1)' && (await p3.isHidden('#account-list-none button.pick')), `${(await here()).join()} | ${await t3('accounts-none-title')}`)
+  if (process.env.SHOT) await p3.screenshot({ path: process.env.SHOT.replace(/\.png$/, '-list.png') })
+  await p3.click('#accounts-none-title')
+  await p3.click('#account-list-none button.pick:has-text("Second")')
+  await p3.waitForFunction(() => document.getElementById('account-name').textContent === 'Second')
+  await settled()
+  check('picking it there offers to create it, and does not switch back', (await t3('account-name')) === 'Second' && (await t3('chain-account')) === 'none yet' && (await p3.isVisible('#btn-faucet')))
+  await openList()
+  check('the group is open while its account is the one shown', await p3.isVisible('#account-list-none button.pick[aria-current="true"]'))
+  await p3.click('#view-accounts [data-back]')
+  await p3.selectOption('#network', 'alcor-testnet')
+  await p3.waitForFunction(() => document.getElementById('chain-account').textContent === 'pqbonitest11', null, { timeout: 30000 }).catch(() => undefined)
+  check('back on Alcor the account shown stays, since it is there', (await t3('account-name')) === 'Second' && (await t3('chain-account')) === 'pqbonitest11')
+  silent = SCPDX
+  await p3.selectOption('#network', 'scpdx')
+  await settled()
+  await openList()
+  check('a network that does not answer hides no account', (await here()).join() === 'Account 1,Second' && (await t3('account-list')).includes('SCPDx did not answer') && (await p3.isHidden('#accounts-none')), await t3('account-list'))
+  await ctx3.close()
+  rmSync(dir3, { recursive: true, force: true })
+}
+
 console.log(failed ? `${failed} failed` : 'all passed')
 process.exit(failed ? 1 : 0)

@@ -74,6 +74,10 @@ ul.account-list li { display: flex; gap: 6px; align-items: stretch; }
 .account-list .who { flex: 1; min-width: 0; display: grid; }
 .account-list .who strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-list .who span { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+details.accounts-none summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+details.accounts-none > p { margin: 8px 0; }
+details.accounts-none .avatar { opacity: .55; }
+ul.account-list:empty { display: none; }
 .account-list .tick { color: var(--accent); font-weight: 700; }
 ul.activity { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 13px; }
 ul.activity li { display: grid; gap: 1px; }

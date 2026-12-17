@@ -96,13 +96,18 @@
 
   <!-- The account list -->
   <section id="view-accounts" class="stack hidden">
-    <div class="row subhead"><button class="alt small back" data-back>‹ Back</button><h2>Accounts</h2></div>
+    <div class="row subhead"><button class="alt small back" data-back>‹ Back</button><h2 id="accounts-title">Accounts</h2></div>
     <ul id="account-list" class="account-list"></ul>
+    <details id="accounts-none" class="accounts-none hidden">
+      <summary id="accounts-none-title"></summary>
+      <p class="muted">These accounts of your wallet have no account on this network. Pick one to create it there.</p>
+      <ul id="account-list-none" class="account-list"></ul>
+    </details>
     <div class="card">
       <h2>Add an account</h2>
       <label>Name<input id="new-account-name" maxlength="32" autocomplete="off"></label>
       <div class="row"><button id="btn-add-account">Add account</button></div>
-      <p class="muted">A new account is the next key of your recovery phrase, so the same 24 words restore it. Give it an account on a network afterwards.</p>
+      <p class="muted">A new account is the next key of your recovery phrase, so the same 24 words restore it. It is on no network at first: create it on each network where you want to use it.</p>
     </div>
     <div class="card">
       <h2>Accounts made elsewhere</h2>

@@ -1,7 +1,7 @@
 // Popup: create or restore the wallet and unlock it; then, like other wallets: the network and the account at the top,
 // the account's balance, Send and Receive; behind them the account list (add, rename, remove), one account's details
 // (key, K1 hybrid, key type) and the wallet's settings (Touch ID, connected sites, recovery phrase).
-import { ext, type AccountView, type ActivityItem, type ChainAccountView, type WalletState } from './shared.js'
+import { ext, type AccountView, type ActivityItem, type ChainAccountView, type Network, type WalletState } from './shared.js'
 import { bioLabel, platformAvailable } from './webauthn.js'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -45,6 +45,15 @@ let state: WalletState
 let chain: ChainAccountView | undefined
 
 const NETWORK_KEY = 'pqw-network'
+/** By network id: the index of the account last shown there that has a chain account on it. */
+const LAST_KEY = 'pqw-last-account'
+function lastAccounts(): Record<string, number> {
+  try {
+    return (JSON.parse(localStorage.getItem(LAST_KEY) ?? '{}') as Record<string, number>) ?? {}
+  } catch {
+    return {}
+  }
+}
 const networkId = () => $<HTMLSelectElement>('network').value
 const network = () => state.networks.find((n) => n.id === networkId()) ?? state.networks[0]
 
@@ -125,7 +134,11 @@ async function showChainAccount() {
     $<HTMLButtonElement>('btn-faucet').disabled = false
     showHybrid(r.account ? r.hybrid : undefined)
     showBalances(r)
-    if (r.account) await showActivity(net.id, r.account, seq)
+    knownNames(net.id).set(state.account!.publicKey, r.account)
+    if (r.account) {
+      localStorage.setItem(LAST_KEY, JSON.stringify({ ...lastAccounts(), [net.id]: state.account!.index }))
+      await showActivity(net.id, r.account, seq)
+    }
   } catch (e) {
     if (seq !== accountSeq) return
     $('chain-account').textContent = `unreachable (${(e as Error).message})`
@@ -185,46 +198,94 @@ async function showActivity(net: string, account: string, seq: number) {
 }
 
 // ---------- the account list ----------
+// An account of the wallet is a key, the same on every network; on each network it has a chain account or none. The list
+// shows the accounts that are on the network shown, and the others in a group of their own below.
+/** Chain accounts read so far, by network and public key: a name, or null for none. A network's silence is not kept. */
+const chainNames = new Map<string, Map<string, string | null>>()
+const knownNames = (net: string) => chainNames.get(net) ?? chainNames.set(net, new Map()).get(net)!
+async function readChainNames(net: string): Promise<void> {
+  const accounts = state.accounts
+  const names = await call<{ index: number; account: string | null | undefined }[]>({ kind: 'chainAccounts', network: net })
+  const known = knownNames(net)
+  for (const x of names) {
+    const a = accounts.find((y) => y.index === x.index)
+    if (!a) continue
+    // undefined does not survive the message in every browser: anything but a name or null means "did not answer"
+    if (typeof x.account === 'string' || x.account === null) known.set(a.publicKey, x.account)
+    else known.delete(a.publicKey)
+  }
+}
+
+function accountRow(a: AccountView, sub: string): HTMLLIElement {
+  const current = a.index === state.account!.index
+  const li = el('li')
+  const pick = el('button', undefined, 'pick')
+  if (current) pick.setAttribute('aria-current', 'true')
+  const avatar = el('span', undefined, 'avatar')
+  paintAvatar(avatar, a)
+  const who = el('span', undefined, 'who')
+  who.append(el('strong', a.name), el('span', `${a.keyName} · ${sub}`, 'mono'))
+  pick.append(avatar, who)
+  if (current) pick.append(el('span', '✓', 'tick'))
+  pick.onclick = () => selectAccount(a.index, 'view-main')
+  const details = el('button', 'Details', 'alt small')
+  details.onclick = () => selectAccount(a.index, 'view-account')
+  li.append(pick, details)
+  return li
+}
+
+/** Fills the list from what is known; `asked`: the network has been asked, so what is not known did not answer. */
+function fillAccounts(net: Network, asked: boolean) {
+  const known = knownNames(net.id)
+  const none = state.accounts.filter((a) => known.get(a.publicKey) === null)
+  const here = state.accounts.filter((a) => !none.includes(a))
+  $('account-list').replaceChildren(...here.map((a) => accountRow(a, known.get(a.publicKey) ?? (asked ? `${net.name} did not answer` : '…'))))
+  $('account-list-none').replaceChildren(...none.map((a) => accountRow(a, 'not on this network')))
+  $('accounts-none-title').textContent = `Not on ${net.name} yet (${none.length})`
+  const group = $<HTMLDetailsElement>('accounts-none')
+  group.classList.toggle('hidden', !none.length)
+  // open when the account shown is one of them, or when there is nothing else to show
+  if (!here.length || none.some((a) => a.index === state.account!.index)) group.open = true
+}
+
 async function showAccounts() {
   show('view-accounts')
   $('find-result').textContent = ''
   const net = network()
-  const rows = new Map<number, HTMLElement>()
-  $('account-list').replaceChildren(
-    ...state.accounts.map((a) => {
-      const li = el('li')
-      const pick = el('button', undefined, 'pick')
-      pick.dataset.index = String(a.index)
-      if (a.index === state.account!.index) pick.setAttribute('aria-current', 'true')
-      const avatar = el('span', undefined, 'avatar')
-      paintAvatar(avatar, a)
-      const who = el('span', undefined, 'who')
-      const sub = el('span', `${a.keyName} · …`, 'mono')
-      rows.set(a.index, sub)
-      who.append(el('strong', a.name), sub)
-      pick.append(avatar, who)
-      if (a.index === state.account!.index) pick.append(el('span', '✓', 'tick'))
-      pick.onclick = () => selectAccount(a.index, 'view-main')
-      const details = el('button', 'Details', 'alt small')
-      details.onclick = () => selectAccount(a.index, 'view-account')
-      li.append(pick, details)
-      return li
-    })
-  )
+  $('accounts-title').textContent = `Accounts on ${net.name}`
+  $<HTMLDetailsElement>('accounts-none').open = false
   let n = 1
   while (state.accounts.some((a) => a.name === `Account ${n}`)) n++
   input('new-account-name').placeholder = `Account ${n}`
-  // each account's chain account on the network shown
+  fillAccounts(net, false)
   try {
-    const names = await call<{ index: number; account: string | null | undefined }[]>({ kind: 'chainAccounts', network: net.id })
-    for (const x of names) {
-      const a = state.accounts.find((y) => y.index === x.index)
-      const sub = rows.get(x.index)
-      if (a && sub) sub.textContent = `${a.keyName} · ${x.account ?? (x.account === null ? `no account on ${net.name}` : `${net.name} did not answer`)}`
-    }
+    await readChainNames(net.id)
   } catch (e) {
     fail(e)
   }
+  if (networkId() === net.id) fillAccounts(net, true)
+}
+
+/**
+ * After the network is switched: when the account shown is not on the new network but others are, shows the one last
+ * used there, or the first. Picking an account that is not there yet, to create it, stays possible in the list.
+ */
+async function followNetwork() {
+  const net = network()
+  clearChain()
+  try {
+    await readChainNames(net.id)
+    if (networkId() !== net.id || view !== 'view-main') return
+    const known = knownNames(net.id)
+    if (known.get(state.account!.publicKey) === null) {
+      const there = state.accounts.filter((a) => known.get(a.publicKey))
+      const next = there.find((a) => a.index === lastAccounts()[net.id]) ?? there[0]
+      if (next) return await selectAccount(next.index, 'view-main')
+    }
+  } catch {
+    // the network did not answer: showChainAccount says so
+  }
+  if (networkId() === net.id) await showChainAccount()
 }
 
 async function selectAccount(index: number, then: string) {
@@ -398,8 +459,7 @@ $('btn-touchid-unlock').onclick = async () => {
 // ---------- the wallet view ----------
 $('network').onchange = () => {
   localStorage.setItem(NETWORK_KEY, networkId())
-  clearChain()
-  showChainAccount().catch(fail)
+  followNetwork().catch(fail)
 }
 $('btn-refresh').onclick = () => showChainAccount().catch(fail)
 $('btn-lock').onclick = () => {

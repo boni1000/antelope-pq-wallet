@@ -34,6 +34,8 @@ When a chain adds ML-DSA as a native key type, the same keys can sign transactio
   - Each account has a name, which you can change under **Details**, and its own key type and K1 hybrid setting.
   - **Remove this account** only takes it off the list. Its keys are still in the phrase, and **Add account** brings it back.
   - An account of the wallet is a key. Its *chain account* is the account that registered that key in `pqauth`, found on each network by the key's hash; it can have another name on another network, or none yet.
+  - The account list follows the network: it shows the accounts that have a chain account on the network you selected, and the others in a group below ("Not on SCPDx yet"), where you can pick one to create it there. A network that does not answer hides none.
+  - Switching to a network where the account shown has no chain account, while another one has, shows that other one (the one last used there, or the first). Sites connected to both are told that the selected account changed.
   - Restoring a phrase looks for its accounts: account 0, then each next number while its key has a chain account on a network the wallet reaches. Names are kept only in the wallet, so restored accounts are called "Account 1", "Account 2".
   - **Look for accounts** in the account list runs that search again: for accounts made in another browser, and after a restore during which a network did not answer (the wallet says so when that happens).
   - The list (numbers, names, key types, the selected one) is inside the encrypted vault. While the wallet is unlocked it keeps the vault's AES key in memory next to the seed, so that it can seal the vault again when the list changes.
