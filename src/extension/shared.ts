@@ -23,7 +23,7 @@ export interface Network {
   api: string
   /** Relayer base URL (POST /cosign). Not used by the wallet itself, shown for reference. */
   relayer: string
-  /** Faucet base URL (POST /enroll), if this network has one. */
+  /** Base URL of the service that makes accounts for the wallet (POST /enroll), if this network has one. */
   faucet?: string
   /** pqauth contract and the permission it is given. */
   contract: string
@@ -34,6 +34,7 @@ export interface Network {
  * Built-in networks. The dev chain is reached through one local port (example/serve.mjs). The relayers of the Alcor
  * testnet and SCPDx listen on 127.0.0.1 of their host; forward them to this machine first, e.g.
  *   ssh -N -L 28960:127.0.0.1:28960 -L 28961:127.0.0.1:28961 relayhost
+ * There the relayer also makes the accounts (tools/relayer.mjs with ENROLL=1), paid by the relayer's account.
  */
 export const NETWORKS: Network[] = [
   {
@@ -50,6 +51,7 @@ export const NETWORKS: Network[] = [
     name: 'Alcor testnet',
     api: 'https://api.acc.alcor.exchange',
     relayer: 'http://localhost:28960',
+    faucet: 'http://localhost:28960',
     contract: 'tvpqauth1111',
     permission: 'pq',
   },
@@ -58,6 +60,7 @@ export const NETWORKS: Network[] = [
     name: 'SCPDx',
     api: 'https://scpdx.blockchain2.uni-plovdiv.net',
     relayer: 'http://localhost:28961',
+    faucet: 'http://localhost:28961',
     contract: 'tvpqauth1111',
     permission: 'pq',
   },
@@ -65,6 +68,9 @@ export const NETWORKS: Network[] = [
 
 /** Methods a page may call: provider.request({ method, params }). */
 export type RpcMethod = 'pq_requestAccounts' | 'pq_accounts' | 'pq_signActions'
+
+/** Told to every page when the answer of pq_accounts may have changed; the page script asks again and tells the dApp. */
+export const ACCOUNTS_CHANGED = 'accountsChanged'
 
 export interface WalletAccount {
   /** Hex of the public key: 1,952 bytes for ML-DSA-65, 1,312 for ML-DSA-44, 897 for Falcon-512, 1,793 for Falcon-1024. */
@@ -80,6 +86,44 @@ export interface WalletAccount {
   fingerprint: string
 }
 
+/** A wallet account as the wallet's own pages see it: also its place in the recovery phrase and its name. */
+export interface AccountView extends WalletAccount {
+  /** Account number in the recovery phrase's key sequence, from 0 */
+  index: number
+  name: string
+}
+
+/** A site and the wallet accounts (by index) it may see and ask to sign with. */
+export interface SiteView {
+  origin: string
+  accounts: number[]
+}
+
+/** What the wallet's pages get for { kind: 'state' }. */
+export interface WalletState {
+  hasVault: boolean
+  unlocked: boolean
+  /** The selected account (unlocked only) */
+  account?: AccountView
+  /** Every account of the wallet, in the order of the list (unlocked only) */
+  accounts: AccountView[]
+  sites: SiteView[]
+  networks: Network[]
+  touchId: BioStatus
+}
+
+/** A transfer the wallet sent itself, kept for the popup's activity list. */
+export interface ActivityItem {
+  /** ms since 1970 */
+  time: number
+  network: string
+  from: string
+  to: string
+  quantity: string
+  memo: string
+  transactionId: string
+}
+
 /** What the approval window is asked to show. */
 export interface ApprovalView {
   id: string
@@ -87,6 +131,10 @@ export interface ApprovalView {
   origin: string
   locked: boolean
   fingerprint?: string
+  /** Name of the wallet account that would connect or sign, when the wallet is unlocked */
+  walletAccount?: string
+  /** connect: the site already sees other accounts of this wallet */
+  alsoConnected?: string[]
   network?: string
   account?: string
   nonce?: number

@@ -1,6 +1,6 @@
 // Content script: puts the page script into the page, then relays its requests to the background worker.
 // The background worker takes the page's origin from the browser (sender.url), not from the message.
-import { FROM_CONTENT, FROM_PAGE, ext } from './shared.js'
+import { ACCOUNTS_CHANGED, FROM_CONTENT, FROM_PAGE, ext } from './shared.js'
 
 const script = document.createElement('script')
 script.src = ext.runtime.getURL('inpage.js')
@@ -21,4 +21,11 @@ window.addEventListener('message', (event) => {
   } catch (e) {
     reply({ error: `The wallet is not available: ${(e as Error).message}` })
   }
+})
+
+// The wallet says its accounts for pages may have changed (another account selected, locked, a site disconnected):
+// passed on without details; the page script asks pq_accounts again, which answers for this page's origin.
+ext.runtime.onMessage.addListener((msg: { kind?: string } | undefined) => {
+  if (msg?.kind === ACCOUNTS_CHANGED) window.postMessage({ source: FROM_CONTENT, event: ACCOUNTS_CHANGED }, location.origin)
+  return undefined
 })

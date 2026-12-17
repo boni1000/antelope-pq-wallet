@@ -89,6 +89,7 @@ await ctx.unroute(`${ALCOR}/v1/chain/get_table_rows`)
 await popup.reload()
 await popup.waitForSelector('#view-main:not(.hidden)')
 await popup.waitForFunction(() => document.getElementById('touchid-status').textContent !== '…')
+await popup.click('#btn-settings')
 check('Touch ID card shown, off, no password field in the popup (the window asks)', (await popup.isVisible('#touchid-card')) && (await popup.textContent('#touchid-status')) === 'off' && (await popup.isHidden('#touchid-pw-wrap')))
 check('it is called Touch ID on a Mac', process.platform !== 'darwin' || (await popup.textContent('#touchid-title')) === 'Touch ID', await popup.textContent('#touchid-title'))
 
@@ -162,6 +163,7 @@ site.close()
 await popup.reload()
 await popup.waitForSelector('#view-main:not(.hidden)')
 await popup.waitForFunction(() => document.getElementById('touchid-status').textContent === 'on')
+await popup.click('#btn-settings')
 await popup.click('#btn-touchid')
 await popup.waitForFunction(() => document.getElementById('touchid-status').textContent === 'off', null, { timeout: 10000 }).catch(() => undefined)
 const after = await popup.evaluate(() => chrome.storage.local.get('bioWeb'))
@@ -169,5 +171,50 @@ check('Turn off deletes the encrypted password', !after.bioWeb && (await popup.t
 
 await ctx.close()
 rmSync(dir, { recursive: true, force: true })
+
+// ---------- 4. a wallet made before the wallet had several accounts ----------
+// Its vault holds { mnemonic, accounts: [0], level } and its sites are kept as `true`. The wallet's own core code,
+// bundled for Node, makes such a vault and reads what the extension writes back.
+{
+  const { build } = await import('esbuild')
+  const dir2 = mkdtempSync(join(tmpdir(), 'pqw-ui-old-'))
+  await build({
+    entryPoints: [new URL('../src/core/index.ts', import.meta.url).pathname], outfile: join(dir2, 'core.mjs'), bundle: true, platform: 'node', format: 'esm',
+    banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" }, logLevel: 'warning',
+  })
+  const core = await import(join(dir2, 'core.mjs'))
+  const oldWords = core.newMnemonic()
+  const hexOf = (b) => Buffer.from(b).toString('hex')
+  const key512 = hexOf(core.accountKeys(core.seedFromMnemonic(oldWords), 0, 512).publicKey)
+  const ctx2 = await chromium.launchPersistentContext(join(dir2, 'profile'), {
+    channel: 'chromium', headless: process.env.HEADED ? false : true, args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
+  })
+  const sw2 = ctx2.serviceWorkers()[0] ?? (await ctx2.waitForEvent('serviceworker'))
+  const p2 = await ctx2.newPage()
+  await p2.goto(`chrome-extension://${new URL(sw2.url()).host}/popup.html`)
+  await p2.evaluate((v) => chrome.storage.local.set(v), { vault: await core.sealVault({ mnemonic: oldWords, accounts: [0], level: 512 }, PW), connected: { 'https://example.org': true } })
+  await p2.reload()
+  await p2.waitForSelector('#view-locked:not(.hidden)')
+  await p2.fill('#unlock-pw', PW)
+  await p2.click('#btn-unlock')
+  await p2.waitForSelector('#view-main:not(.hidden)')
+  const old = (await msg(p2, { kind: 'state' })).result
+  check('older wallet: opens as one account with its key type', old.accounts.length === 1 && old.account.name === 'Account 1' && old.account.level === 512 && old.account.publicKey === key512, `${old.account?.name}, ${old.account?.keyName}`)
+  check('older wallet: its connected site keeps that account', JSON.stringify(old.sites) === JSON.stringify([{ origin: 'https://example.org', accounts: [0] }]), JSON.stringify(old.sites))
+  await p2.click('#btn-accounts')
+  await p2.click('#btn-add-account')
+  await p2.waitForFunction(() => document.getElementById('account-name').textContent === 'Account 2', null, { timeout: 30000 })
+  const now = await core.openVault((await p2.evaluate(() => chrome.storage.local.get('vault'))).vault, PW)
+  check('older wallet: after adding an account the vault lists both, same phrase, same password',
+    now.mnemonic === oldWords && now.accounts.join() === '0,1' && now.level === 512 && now.levels[0] === 512 && now.levels[1] === 65 && now.selected === 1, JSON.stringify({ ...now, mnemonic: '…' }))
+  // the wallet's worker restarted (as browsers do): the unlocked wallet still has its accounts and can change them
+  await p2.evaluate(() => chrome.runtime.sendMessage({ kind: 'renameAccount', index: 1, name: 'Second' }))
+  await p2.reload()
+  await p2.waitForSelector('#view-main:not(.hidden)')
+  check('older wallet: a rename is kept', (await p2.textContent('#account-name')) === 'Second' && (await core.openVault((await p2.evaluate(() => chrome.storage.local.get('vault'))).vault, PW)).names[1] === 'Second')
+  await ctx2.close()
+  rmSync(dir2, { recursive: true, force: true })
+}
+
 console.log(failed ? `${failed} failed` : 'all passed')
 process.exit(failed ? 1 : 0)

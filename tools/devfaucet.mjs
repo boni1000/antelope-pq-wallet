@@ -1,10 +1,12 @@
 // Dev-chain faucet for post-quantum accounts (like the Alcor testnet faucet makes accounts for MetaMask / Phantom keys).
-// POST /enroll {scheme: 1|2|3, pubkey: hex}  ->  {account}
-// Creates pq + 8 random characters, then, signed with the dev key:
-//   permission pq under active, held by pqauth@eosio.code; pq linked to pqecho::hello and pqauth::regkey;
-//   pqauth::regkey with the given key; finally active and owner handed to pqauth@eosio.code.
-// The result has no classical key at all: only ML-DSA signatures through pqauth can act for it.
-// DEV ONLY: the dev key creates the account. Env: API, KEYFILE (dev key, also eosio's), PORT (28951)
+// POST /enroll {scheme: 1..5, pubkey: hex, name?: 12 characters a-z 1-5}  ->  {account}
+// Creates the account (the name asked for, or pq + 8 random characters), then, signed with the dev key:
+//   permission pq under active, held by pqauth@eosio.code; pq linked to pqecho::hello, pqauth::regkey and, if the
+//   chain has eosio.token, eosio.token::transfer; pqauth::regkey with the given key; finally active and owner handed
+//   to pqauth@eosio.code. With TOKEN set and eosio.token on the chain, the new account gets that many tokens from eosio.
+// The result has no classical key at all: only post-quantum signatures through pqauth can act for it.
+// DEV ONLY: the dev key creates the account. Env: API, KEYFILE (dev key, also eosio's), PORT (28951),
+// TOKEN (e.g. "100.0000 PQT"; none by default)
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -15,6 +17,9 @@ const { APIClient, PrivateKey, Action, Transaction, SignedTransaction } = create
 
 const API = process.env.API || 'http://127.0.0.1:28888';
 const PORT = Number(process.env.PORT || 28951);
+const TOKEN = process.env.TOKEN || '';
+// public key bytes by pqauth scheme: ML-DSA-44, QRL ML-DSA-87, ML-DSA-65, Falcon-512, Falcon-1024
+const KEY_SIZE = { 1: 1312, 2: 2592, 3: 1952, 4: 897, 5: 1793 };
 const key = PrivateKey.from(readFileSync(process.env.KEYFILE, 'utf8').match(/Private key: (\S+)/)[1]);
 const pub = String(key.toPublic());
 const api = new APIClient({ url: API });
@@ -54,10 +59,15 @@ async function push(actions) {
 const keyAuth = { threshold: 1, keys: [{ key: pub, weight: 1 }], accounts: [], waits: [] };
 const codeAuth = { threshold: 1, keys: [], accounts: [{ permission: { actor: 'pqauth', permission: 'eosio.code' }, weight: 1 }], waits: [] };
 
-async function enroll({ scheme, pubkey }) {
-   if (![1, 2, 3].includes(scheme) || typeof pubkey !== 'string' || !/^[0-9a-f]+$/i.test(pubkey)) throw new Error('scheme 1, 2 or 3 and a hex public key');
+async function enroll({ scheme, pubkey, name }) {
+   if (!KEY_SIZE[scheme] || typeof pubkey !== 'string' || !/^[0-9a-f]+$/i.test(pubkey) || pubkey.length !== 2 * KEY_SIZE[scheme]) {
+      throw new Error('scheme 1 to 5 and its public key in hex');
+   }
+   if (name !== undefined && (typeof name !== 'string' || !/^[a-z1-5]{12}$/.test(name))) throw new Error('an account name has 12 characters: a-z and 1-5');
    const chars = 'abcdefghijklmnopqrstuvwxyz12345';
-   const account = 'pq' + Array.from({ length: 8 }, () => chars[randomInt(chars.length)]).join('');
+   const account = name ?? 'pq' + Array.from({ length: 8 }, () => chars[randomInt(chars.length)]).join('');
+   if (name && await api.v1.chain.get_account(name).then(() => true, () => false)) throw new Error(`the name ${name} is taken`);
+   const token = await abiOf('eosio.token').then(Boolean, () => false);
    const as = (perm) => [{ actor: account, permission: perm }];
    // 1. the account, at first with the dev key (authorizations are checked before a transaction runs)
    await push([{ account: 'eosio', name: 'newaccount', authorization: [{ actor: 'eosio', permission: 'active' }],
@@ -67,10 +77,16 @@ async function enroll({ scheme, pubkey }) {
       { account: 'eosio', name: 'updateauth', authorization: as('active'), data: { account, permission: 'pq', parent: 'active', auth: codeAuth } },
       { account: 'eosio', name: 'linkauth', authorization: as('active'), data: { account, code: 'pqecho', type: 'hello', requirement: 'pq' } },
       { account: 'eosio', name: 'linkauth', authorization: as('active'), data: { account, code: 'pqauth', type: 'regkey', requirement: 'pq' } },
+      ...(token ? [{ account: 'eosio', name: 'linkauth', authorization: as('active'), data: { account, code: 'eosio.token', type: 'transfer', requirement: 'pq' } }] : []),
       { account: 'pqauth', name: 'regkey', authorization: as('active'), data: { account, scheme, pubkey } },
       { account: 'eosio', name: 'updateauth', authorization: as('owner'), data: { account, permission: 'active', parent: 'owner', auth: codeAuth } },
       { account: 'eosio', name: 'updateauth', authorization: as('owner'), data: { account, permission: 'owner', parent: '', auth: codeAuth } },
    ]);
+   // 3. something to send
+   if (token && TOKEN) {
+      await push([{ account: 'eosio.token', name: 'transfer', authorization: [{ actor: 'eosio', permission: 'active' }],
+                    data: { from: 'eosio', to: account, quantity: TOKEN, memo: 'dev faucet' } }]);
+   }
    return { account };
 }
 

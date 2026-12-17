@@ -7,7 +7,7 @@
 </head>
 <body class="popup">
 <main>
-  <div class="row" style="justify-content:space-between">
+  <div id="brand" class="row spread">
     <h1>Antelope PQ Wallet</h1>
     <span class="muted">testnet only</span>
   </div>
@@ -19,7 +19,7 @@
 
   <section id="view-create" class="card hidden">
     <h2>Your recovery phrase</h2>
-    <div class="warn">Write these 24 words down, in order, and keep them offline. They are the only way to restore your keys.</div>
+    <div class="warn">Write these 24 words down, in order, and keep them offline. They are the only way to restore your accounts.</div>
     <div id="mnemonic" class="words"></div>
     <label class="check"><input type="checkbox" id="saved"> I have written the phrase down</label>
     <label>Password (at least 8 characters)<input type="password" id="pw1" autocomplete="new-password"></label>
@@ -33,6 +33,7 @@
     <label>New password (at least 8 characters)<input type="password" id="rpw1" autocomplete="new-password"></label>
     <label>Repeat the password<input type="password" id="rpw2" autocomplete="new-password"></label>
     <div class="row"><button id="btn-restore-confirm">Restore</button><button id="btn-restore-back" class="alt">Back</button></div>
+    <p class="muted">The wallet looks for the accounts of this phrase on its networks. That can take a few seconds.</p>
   </section>
 
   <section id="view-locked" class="card hidden">
@@ -41,11 +42,30 @@
     <div class="row"><button id="btn-unlock">Unlock</button><button id="btn-touchid-unlock" class="alt hidden">Unlock with Touch ID</button></div>
   </section>
 
-  <section id="view-main" class="hidden" style="display:grid;gap:12px">
+  <!-- The wallet: network and account at the top, the account's balance, send and receive -->
+  <section id="view-main" class="stack hidden">
+    <div class="topbar">
+      <select id="network" aria-label="Network"></select>
+      <button id="btn-settings" class="alt icon" title="Settings" aria-label="Settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </button>
+      <button id="btn-lock" class="alt icon" title="Lock the wallet" aria-label="Lock the wallet">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+      </button>
+    </div>
+
+    <div class="row account-bar">
+      <button id="btn-accounts" class="account-pill" title="Your accounts" aria-label="Your accounts">
+        <span id="avatar" class="avatar"></span>
+        <span id="account-name" class="account-name"></span>
+        <span class="chev" aria-hidden="true">▾</span>
+      </button>
+      <button id="btn-account-details" class="alt small">Details</button>
+    </div>
+
     <div class="card account-card">
-      <label>Network<select id="network"></select></label>
-      <div class="row account-row">
-        <span>Account <span id="chain-account" class="mono">…</span></span>
+      <div class="row spread">
+        <span class="row tight"><span id="chain-account" class="mono chain-account">…</span><button id="btn-copy-account" class="alt small hidden" title="Copy the account name">Copy</button></span>
         <button id="btn-refresh" class="alt small" title="Read the balance again" aria-label="Refresh">↻</button>
       </div>
       <div id="balance-wrap" class="hidden">
@@ -53,19 +73,63 @@
         <ul id="tokens" class="tokens"></ul>
       </div>
       <p id="balance-note" class="muted"></p>
-      <div class="row"><button id="btn-faucet" class="alt">Create a test account</button></div>
-      <p id="faucet-note" class="muted">A test account has no classical key: only this wallet's post-quantum key can act for it.</p>
+      <div id="actions" class="row actions hidden">
+        <button id="btn-send">Send</button>
+        <button id="btn-receive" class="alt">Receive</button>
+      </div>
+      <div id="no-account" class="stack hidden">
+        <div id="faucet-wrap" class="stack">
+          <label>Account name (12 characters: a–z, 1–5; empty for a random one)
+            <input id="faucet-name" class="mono" maxlength="12" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+          <div class="row"><button id="btn-faucet">Create the account</button></div>
+          <p id="faucet-note" class="muted">Made and paid for by this network's account service; it can take a few seconds. The account has no classical key: only this wallet's post-quantum key can act for it, and its permissions cannot be changed later.</p>
+        </div>
+        <p id="no-faucet-note" class="muted hidden"></p>
+      </div>
+    </div>
+
+    <div id="activity-card" class="card hidden">
+      <h2>Sent from here</h2>
+      <ul id="activity" class="activity"></ul>
+    </div>
+  </section>
+
+  <!-- The account list -->
+  <section id="view-accounts" class="stack hidden">
+    <div class="row subhead"><button class="alt small back" data-back>‹ Back</button><h2>Accounts</h2></div>
+    <ul id="account-list" class="account-list"></ul>
+    <div class="card">
+      <h2>Add an account</h2>
+      <label>Name<input id="new-account-name" maxlength="32" autocomplete="off"></label>
+      <div class="row"><button id="btn-add-account">Add account</button></div>
+      <p class="muted">A new account is the next key of your recovery phrase, so the same 24 words restore it. Give it an account on a network afterwards.</p>
+    </div>
+    <div class="card">
+      <h2>Accounts made elsewhere</h2>
+      <p class="muted">Looks on the networks for accounts of your recovery phrase that are not in this list, and for a key type changed in another browser.</p>
+      <div class="row"><button id="btn-find-accounts" class="alt">Look for accounts</button></div>
+      <p id="find-result" class="muted"></p>
+    </div>
+  </section>
+
+  <!-- One account: name, key, hybrid, key type -->
+  <section id="view-account" class="stack hidden">
+    <div class="row subhead"><button class="alt small back" data-back>‹ Back</button><h2>Account details</h2></div>
+    <div class="card">
+      <label>Name<input id="account-rename" maxlength="32" autocomplete="off"></label>
+      <div class="row"><button id="btn-rename" class="alt">Save the name</button><span id="renamed" class="muted"></span></div>
     </div>
     <div class="card">
       <h2>Key</h2>
       <p><span id="keyname">ML-DSA-65</span> · <span id="fingerprint" class="mono"></span></p>
+      <p class="muted">Key number <span id="key-index"></span> of the recovery phrase</p>
       <div class="row"><button id="btn-copy" class="alt">Copy public key</button><span id="copied" class="muted"></span></div>
     </div>
     <div class="card">
       <h2>Hybrid with K1</h2>
-      <p>Status: <span id="hybrid-status" class="mono">…</span></p>
+      <p>Status on <span id="hybrid-network"></span>: <span id="hybrid-status" class="mono">…</span></p>
       <div class="row"><button id="btn-hybrid" class="alt" disabled>Turn on</button></div>
-      <p class="muted">With the hybrid on, every action needs this wallet's post-quantum signature and its K1 signature, so it stays safe while either one holds. Both keys come from your recovery phrase.</p>
+      <p class="muted">With the hybrid on, every action needs this account's post-quantum signature and its K1 signature, so it stays safe while either one holds. Both keys come from your recovery phrase.</p>
     </div>
     <div class="card">
       <h2>Key type</h2>
@@ -73,8 +137,53 @@
       <label>Wallet password<input type="password" id="keytype-pw" autocomplete="current-password"></label>
       <div class="row"><button id="btn-keytype" class="alt">Switch</button></div>
       <p id="keytype-result" class="muted"></p>
-      <p class="muted">Registers the new key with pqauth on every network where this wallet has an account, signed with the current key (and K1 while the hybrid is on). Same recovery phrase. Falcon here is Falcon Round 3, not the final FN-DSA standard: for testing.</p>
+      <p class="muted">Registers the new key with pqauth on every network where this account has a chain account, signed with the current key (and K1 while the hybrid is on). Same recovery phrase. Falcon here is Falcon Round 3, not the final FN-DSA standard: for testing.</p>
     </div>
+    <div class="card">
+      <h2>Remove from the list</h2>
+      <p class="muted">The account's keys stay in your recovery phrase, and its chain accounts stay on chain. "Add account" brings it back.</p>
+      <div class="row"><button id="btn-remove-account" class="danger">Remove this account</button></div>
+    </div>
+  </section>
+
+  <!-- Send tokens -->
+  <section id="view-send" class="stack hidden">
+    <div class="row subhead"><button class="alt small back" data-back>‹ Back</button><h2>Send</h2></div>
+    <div id="send-form" class="card">
+      <p class="muted">From <span id="send-from" class="mono"></span> on <span id="send-network"></span></p>
+      <label>To (account name)<input id="send-to" class="mono" maxlength="12" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+      <label>Token<select id="send-token"></select></label>
+      <label>Amount<input id="send-amount" inputmode="decimal" autocomplete="off"></label>
+      <div class="row"><button id="btn-send-max" class="alt small">All of it</button><span id="send-available" class="muted"></span></div>
+      <label>Memo (optional)<input id="send-memo" maxlength="256" autocomplete="off"></label>
+      <div class="row"><button id="btn-send-review">Review</button></div>
+    </div>
+    <div id="send-review" class="card hidden">
+      <h2>Send this?</h2>
+      <p class="balance"><span id="review-amount"></span> <span id="review-symbol"></span></p>
+      <p>to <strong id="review-to" class="mono"></strong></p>
+      <p class="muted">from <span id="review-from" class="mono"></span> on <span id="review-network"></span></p>
+      <p id="review-memo" class="muted"></p>
+      <p class="muted">Signed with this account's post-quantum key and sent through the network's relayer. A transfer cannot be taken back.</p>
+      <div class="row"><button id="btn-send-confirm">Send</button><button id="btn-send-edit" class="alt">Change</button></div>
+    </div>
+    <p id="send-result" class="muted"></p>
+  </section>
+
+  <!-- Receive -->
+  <section id="view-receive" class="stack hidden">
+    <div class="row subhead"><button class="alt small back" data-back>‹ Back</button><h2>Receive</h2></div>
+    <div class="card">
+      <p class="muted">Tokens on <span id="receive-network"></span> are sent to this account name:</p>
+      <p id="receive-account" class="mono receive-account"></p>
+      <div class="row"><button id="btn-copy-receive">Copy the account name</button><span id="receive-copied" class="muted"></span></div>
+      <p class="muted">An account name is for one network only: this account can have another name on another network.</p>
+    </div>
+  </section>
+
+  <!-- Settings of the whole wallet -->
+  <section id="view-settings" class="stack hidden">
+    <div class="row subhead"><button class="alt small back" data-back>‹ Back</button><h2>Settings</h2></div>
     <div id="touchid-card" class="card hidden">
       <h2 id="touchid-title">Touch ID</h2>
       <p>Status: <span id="touchid-status" class="mono">…</span></p>
@@ -85,8 +194,20 @@
     <div class="card">
       <h2>Connected sites</h2>
       <ul id="sites" class="sites"></ul>
+      <p class="muted">A site sees only the accounts connected to it, and every signature still needs your approval.</p>
     </div>
-    <div class="row"><button id="btn-lock" class="danger">Lock</button></div>
+    <div class="card">
+      <h2>Recovery phrase</h2>
+      <div id="phrase-ask" class="stack">
+        <label>Wallet password<input type="password" id="phrase-pw" autocomplete="current-password"></label>
+        <div class="row"><button id="btn-phrase" class="alt">Show the phrase</button></div>
+      </div>
+      <div id="phrase-shown" class="stack hidden">
+        <div class="warn">Anyone who sees these words can take every account of this wallet. Never type them into a site.</div>
+        <div id="phrase-words" class="words"></div>
+        <div class="row"><button id="btn-phrase-hide" class="alt">Hide</button></div>
+      </div>
+    </div>
   </section>
 
   <p id="error" class="error" role="alert"></p>

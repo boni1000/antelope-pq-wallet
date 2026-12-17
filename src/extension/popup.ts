@@ -1,13 +1,21 @@
-// Popup: create or restore the wallet, unlock, see the account and its balance, the key, make a test account, manage
-// sites.
-import { ext, type BioStatus, type ChainAccountView, type Network, type WalletAccount } from './shared.js'
+// Popup: create or restore the wallet and unlock it; then, like other wallets: the network and the account at the top,
+// the account's balance, Send and Receive; behind them the account list (add, rename, remove), one account's details
+// (key, K1 hybrid, key type) and the wallet's settings (Touch ID, connected sites, recovery phrase).
+import { ext, type AccountView, type ActivityItem, type ChainAccountView, type WalletState } from './shared.js'
 import { bioLabel, platformAvailable } from './webauthn.js'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
-const views = ['view-new', 'view-create', 'view-restore', 'view-locked', 'view-main']
-function show(view: string) {
-  for (const v of views) $(v).classList.toggle('hidden', v !== view)
+const input = (id: string) => $<HTMLInputElement>(id)
+const views = ['view-new', 'view-create', 'view-restore', 'view-locked', 'view-main', 'view-accounts', 'view-account', 'view-send', 'view-receive', 'view-settings']
+/** The views behind the wallet view: they have a Back button, and a locked wallet leaves them. */
+const subviews = ['view-accounts', 'view-account', 'view-send', 'view-receive', 'view-settings']
+let view = ''
+function show(v: string) {
+  view = v
+  for (const x of views) $(x).classList.toggle('hidden', x !== v)
+  $('brand').classList.toggle('hidden', v === 'view-main' || subviews.includes(v))
   $('error').textContent = ''
+  if (v !== 'view-settings') hidePhrase()
 }
 function fail(e: unknown) {
   $('error').textContent = String((e as Error)?.message ?? e)
@@ -25,51 +33,51 @@ function call<T>(msg: Record<string, unknown>): Promise<T> {
   })
 }
 
-interface State {
-  hasVault: boolean
-  unlocked: boolean
-  account?: WalletAccount
-  connected: string[]
-  networks: Network[]
-  touchId: BioStatus
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, cls?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag)
+  if (text !== undefined) e.textContent = text
+  if (cls) e.className = cls
+  return e
 }
-let state: State
+
+let state: WalletState
+/** The selected account on the selected network, as last read. */
+let chain: ChainAccountView | undefined
+
+const NETWORK_KEY = 'pqw-network'
+const networkId = () => $<HTMLSelectElement>('network').value
+const network = () => state.networks.find((n) => n.id === networkId()) ?? state.networks[0]
+
+/** A colour disc from the key's fingerprint: the same account looks the same everywhere in the wallet. */
+function paintAvatar(e: HTMLElement, a: AccountView) {
+  const n = parseInt(a.fingerprint.replace(/-/g, '').slice(0, 8), 16)
+  const h1 = n % 360, h2 = (h1 + 40 + ((n >>> 9) % 140)) % 360
+  e.style.background = `linear-gradient(135deg, hsl(${h1} 70% 55%), hsl(${h2} 75% 42%))`
+}
 
 async function refresh() {
-  state = await call<State>({ kind: 'state' })
+  state = await call<WalletState>({ kind: 'state' })
   if (!state.hasVault) return show('view-new')
   if (!state.unlocked) {
     $('btn-touchid-unlock').textContent = `Unlock with ${state.touchId.method === 'native' ? 'Touch ID' : bioLabel()}`
     $('btn-touchid-unlock').classList.toggle('hidden', !state.touchId.on)
     return show('view-locked')
   }
-  show('view-main')
-  await showTouchId()
-  $('fingerprint').textContent = state.account!.fingerprint
-  $('keyname').textContent = state.account!.keyName
-  showKeyTypes()
+  if (!subviews.includes(view)) show('view-main')
   const sel = $<HTMLSelectElement>('network')
-  if (!sel.options.length) for (const n of state.networks) sel.add(new Option(n.name, n.id))
-  const ul = $('sites')
-  ul.replaceChildren()
-  if (!state.connected.length) {
-    const li = document.createElement('li')
-    li.className = 'muted'
-    li.textContent = 'none'
-    ul.append(li)
+  if (!sel.options.length) {
+    for (const n of state.networks) sel.add(new Option(n.name, n.id))
+    const last = localStorage.getItem(NETWORK_KEY)
+    if (last && state.networks.some((n) => n.id === last)) sel.value = last
   }
-  for (const origin of state.connected) {
-    const li = document.createElement('li')
-    const span = document.createElement('span')
-    span.className = 'mono'
-    span.textContent = origin
-    const b = document.createElement('button')
-    b.className = 'alt'
-    b.textContent = 'Disconnect'
-    b.onclick = () => call({ kind: 'disconnect', origin }).then(refresh, fail)
-    li.append(span, b)
-    ul.append(li)
-  }
+  const me = state.account!
+  if (shownAccount !== me.publicKey) clearChain() // another account (or its key type changed): nothing of the last one stays
+  shownAccount = me.publicKey
+  $('account-name').textContent = me.name
+  paintAvatar($('avatar'), me)
+  showAccountDetails()
+  await showTouchId()
+  showSites()
   await showChainAccount()
 }
 
@@ -82,22 +90,42 @@ function splitAsset(a: string): [string, string] {
 }
 
 let accountSeq = 0
-async function showChainAccount() {
-  const seq = ++accountSeq // a slower answer for a network switched away from is dropped
-  const network = $<HTMLSelectElement>('network').value
+let shownAccount = ''
+/** Takes the chain account off the view at once, when the account or the network is switched. */
+function clearChain() {
+  accountSeq++
+  chain = undefined
   $('chain-account').textContent = '…'
   $('balance-note').textContent = ''
-  // Only networks with a faucet can create an account from here
-  const net = state.networks.find((n) => n.id === network)
-  $('btn-faucet').classList.toggle('hidden', !net?.faucet)
-  $('faucet-note').classList.toggle('hidden', !net?.faucet)
+  for (const id of ['balance-wrap', 'btn-copy-account', 'actions', 'no-account', 'activity-card']) $(id).classList.add('hidden')
+}
+async function showChainAccount() {
+  const seq = ++accountSeq // a slower answer for a network or an account switched away from is dropped
+  const net = network()
+  chain = undefined
+  $('chain-account').textContent = '…'
+  $('balance-note').textContent = ''
+  $('btn-copy-account').classList.add('hidden')
+  $('actions').classList.add('hidden')
+  $('no-account').classList.add('hidden')
+  $('activity-card').classList.add('hidden')
+  $('hybrid-network').textContent = net.name
+  showHybrid(undefined)
   try {
-    const r = await call<ChainAccountView>({ kind: 'chainAccount', network })
+    const r = await call<ChainAccountView>({ kind: 'chainAccount', network: net.id })
     if (seq !== accountSeq) return
+    chain = r
     $('chain-account').textContent = r.account ?? 'none yet'
-    $<HTMLButtonElement>('btn-faucet').disabled = !!r.account
+    $('btn-copy-account').classList.toggle('hidden', !r.account)
+    $('actions').classList.toggle('hidden', !r.account)
+    $('no-account').classList.toggle('hidden', !!r.account)
+    $('faucet-wrap').classList.toggle('hidden', !net.faucet)
+    $('no-faucet-note').classList.toggle('hidden', !!net.faucet)
+    $('no-faucet-note').textContent = `${net.name} has no account service. Somebody with an account there creates one for you, gives its ${net.permission} permission to ${net.contract}@eosio.code and registers this account's public key (Details → Copy public key) with ${net.contract}::regkey.`
+    $<HTMLButtonElement>('btn-faucet').disabled = false
     showHybrid(r.account ? r.hybrid : undefined)
     showBalances(r)
+    if (r.account) await showActivity(net.id, r.account, seq)
   } catch (e) {
     if (seq !== accountSeq) return
     $('chain-account').textContent = `unreachable (${(e as Error).message})`
@@ -124,18 +152,13 @@ function showBalances(r: ChainAccountView) {
   const [amount, symbol] = splitAsset(main)
   $('balance-amount').textContent = amount
   $('balance-symbol').textContent = symbol
-  const ul = $('tokens')
-  ul.replaceChildren(
+  $('tokens').replaceChildren(
     ...r.balances
       .filter((b) => b !== main)
       .map((b) => {
         const [a, s] = splitAsset(b)
-        const li = document.createElement('li')
-        const x = document.createElement('span')
-        x.textContent = a
-        const y = document.createElement('span')
-        y.textContent = s
-        li.append(x, y)
+        const li = el('li')
+        li.append(el('span', a), el('span', s))
         return li
       })
   )
@@ -143,25 +166,104 @@ function showBalances(r: ChainAccountView) {
   $('balance-note').textContent = `eosio.token · read ${new Date().toLocaleTimeString()}`
 }
 
+/** What this wallet sent from the account on this network (kept in this browser only). */
+async function showActivity(net: string, account: string, seq: number) {
+  const items = (await call<ActivityItem[]>({ kind: 'activity' })).filter((x) => x.network === net && x.from === account)
+  if (seq !== accountSeq) return
+  $('activity').replaceChildren(
+    ...items.slice(0, 5).map((x) => {
+      const li = el('li')
+      li.append(
+        el('span', `${splitAsset(x.quantity).join(' ')} → ${x.to}`),
+        el('span', `${new Date(x.time).toLocaleString()} · ${x.transactionId.slice(0, 8)}…${x.memo ? ` · ${x.memo}` : ''}`)
+      )
+      li.title = x.transactionId
+      return li
+    })
+  )
+  $('activity-card').classList.toggle('hidden', !items.length)
+}
+
+// ---------- the account list ----------
+async function showAccounts() {
+  show('view-accounts')
+  $('find-result').textContent = ''
+  const net = network()
+  const rows = new Map<number, HTMLElement>()
+  $('account-list').replaceChildren(
+    ...state.accounts.map((a) => {
+      const li = el('li')
+      const pick = el('button', undefined, 'pick')
+      pick.dataset.index = String(a.index)
+      if (a.index === state.account!.index) pick.setAttribute('aria-current', 'true')
+      const avatar = el('span', undefined, 'avatar')
+      paintAvatar(avatar, a)
+      const who = el('span', undefined, 'who')
+      const sub = el('span', `${a.keyName} · …`, 'mono')
+      rows.set(a.index, sub)
+      who.append(el('strong', a.name), sub)
+      pick.append(avatar, who)
+      if (a.index === state.account!.index) pick.append(el('span', '✓', 'tick'))
+      pick.onclick = () => selectAccount(a.index, 'view-main')
+      const details = el('button', 'Details', 'alt small')
+      details.onclick = () => selectAccount(a.index, 'view-account')
+      li.append(pick, details)
+      return li
+    })
+  )
+  let n = 1
+  while (state.accounts.some((a) => a.name === `Account ${n}`)) n++
+  input('new-account-name').placeholder = `Account ${n}`
+  // each account's chain account on the network shown
+  try {
+    const names = await call<{ index: number; account: string | null | undefined }[]>({ kind: 'chainAccounts', network: net.id })
+    for (const x of names) {
+      const a = state.accounts.find((y) => y.index === x.index)
+      const sub = rows.get(x.index)
+      if (a && sub) sub.textContent = `${a.keyName} · ${x.account ?? (x.account === null ? `no account on ${net.name}` : `${net.name} did not answer`)}`
+    }
+  } catch (e) {
+    fail(e)
+  }
+}
+
+async function selectAccount(index: number, then: string) {
+  try {
+    if (index !== state.account!.index) await call({ kind: 'selectAccount', index })
+    show(then)
+    await refresh()
+  } catch (e) {
+    fail(e)
+  }
+}
+
+// ---------- one account ----------
 let hybridOn = false
 function showHybrid(on: boolean | undefined) {
   hybridOn = !!on
-  $('hybrid-status').textContent = on === undefined ? 'needs an account' : on ? `on (${state.account!.keyName} + K1)` : `off (${state.account!.keyName} only)`
+  const key = state.account!.keyName
+  $('hybrid-status').textContent = on === undefined ? 'needs an account' : on ? `on (${key} + K1)` : `off (${key} only)`
   $('btn-hybrid').textContent = on ? 'Turn off' : 'Turn on'
   $<HTMLButtonElement>('btn-hybrid').disabled = on === undefined
 }
 
-const KEY_TYPES: [WalletAccount['level'], string][] = [
+const KEY_TYPES: [AccountView['level'], string][] = [
   [65, 'ML-DSA-65 (NIST level 3)'],
   [44, 'ML-DSA-44 (level 2)'],
   [512, 'Falcon-512 (level 1)'],
   [1024, 'Falcon-1024 (level 5)'],
 ]
-function showKeyTypes() {
-  const sel = $<HTMLSelectElement>('keytype')
-  sel.replaceChildren(...KEY_TYPES.filter(([l]) => l !== state.account!.level).map(([l, label]) => new Option(label, String(l))))
+function showAccountDetails() {
+  const me = state.account!
+  if (document.activeElement !== $('account-rename')) input('account-rename').value = me.name
+  $('fingerprint').textContent = me.fingerprint
+  $('keyname').textContent = me.keyName
+  $('key-index').textContent = String(me.index + 1)
+  $<HTMLSelectElement>('keytype').replaceChildren(...KEY_TYPES.filter(([l]) => l !== me.level).map(([l, label]) => new Option(label, String(l))))
+  $<HTMLButtonElement>('btn-remove-account').disabled = state.accounts.length < 2
 }
 
+// ---------- settings ----------
 async function showTouchId() {
   const t = state.touchId
   const web = t.method === 'web'
@@ -178,6 +280,28 @@ async function showTouchId() {
     : 'Unlock with a fingerprint instead of the password. The password stays in the macOS keychain and is released only after Touch ID. Adding or removing a fingerprint turns this off.'
 }
 
+function showSites() {
+  const ul = $('sites')
+  ul.replaceChildren()
+  if (!state.sites.length) ul.append(el('li', 'none', 'muted'))
+  for (const site of state.sites) {
+    const li = el('li')
+    const text = el('span', undefined, 'site')
+    const names = site.accounts.map((i) => state.accounts.find((a) => a.index === i)?.name).filter(Boolean)
+    text.append(el('span', site.origin, 'mono'), el('span', names.length ? names.join(', ') : 'no account of this list'))
+    const b = el('button', 'Disconnect', 'alt')
+    b.onclick = () => call({ kind: 'disconnect', origin: site.origin }).then(refresh, fail)
+    li.append(text, b)
+    ul.append(li)
+  }
+}
+
+function hidePhrase() {
+  $('phrase-words').replaceChildren()
+  $('phrase-shown').classList.add('hidden')
+  $('phrase-ask').classList.remove('hidden')
+}
+
 /** Touch ID through a passkey runs in a window of its own: the toolbar popup can close when the prompt takes focus. */
 function openBioWindow(mode: 'enroll' | 'unlock') {
   const url = ext.runtime.getURL(`bio.html#${mode}`)
@@ -189,59 +313,75 @@ function checkPasswords(a: string, b: string) {
   if (a !== b) throw new Error('The passwords differ')
 }
 
-$('btn-create').onclick = async () => {
+function words(box: HTMLElement, mnemonic: string) {
+  box.replaceChildren(
+    ...mnemonic.split(' ').map((w, i) => {
+      const s = el('span', w)
+      s.dataset.n = String(i + 1)
+      return s
+    })
+  )
+}
+
+async function copy(text: string, done: HTMLElement) {
   try {
-    const { mnemonic } = await call<{ mnemonic: string }>({ kind: 'newMnemonic' })
-    const box = $('mnemonic')
-    box.replaceChildren(
-      ...mnemonic.split(' ').map((w, i) => {
-        const s = document.createElement('span')
-        s.dataset.n = String(i + 1)
-        s.textContent = w
-        return s
-      })
-    )
-    box.dataset.mnemonic = mnemonic
-    show('view-create')
+    await navigator.clipboard.writeText(text)
+    done.textContent = 'copied'
+    setTimeout(() => (done.textContent = ''), 2000)
   } catch (e) {
     fail(e)
   }
 }
-$('btn-create-confirm').onclick = async () => {
-  try {
-    if (!$<HTMLInputElement>('saved').checked) throw new Error('Confirm that you have written the phrase down')
-    const pw = $<HTMLInputElement>('pw1').value
-    checkPasswords(pw, $<HTMLInputElement>('pw2').value)
-    await call({ kind: 'create', mnemonic: $('mnemonic').dataset.mnemonic, password: pw })
-    $('mnemonic').replaceChildren()
-    delete $('mnemonic').dataset.mnemonic
-    await refresh()
-  } catch (e) {
-    fail(e)
+
+/** Runs a button's job with the button off, and shows what went wrong. */
+function press(id: string, job: () => Promise<void>) {
+  const b = $<HTMLButtonElement>(id)
+  b.onclick = async () => {
+    try {
+      b.disabled = true
+      $('error').textContent = ''
+      await job()
+    } catch (e) {
+      fail(e)
+    } finally {
+      b.disabled = false
+    }
   }
 }
+
+// ---------- create, restore, unlock ----------
+press('btn-create', async () => {
+  const { mnemonic } = await call<{ mnemonic: string }>({ kind: 'newMnemonic' })
+  words($('mnemonic'), mnemonic)
+  $('mnemonic').dataset.mnemonic = mnemonic
+  show('view-create')
+})
+press('btn-create-confirm', async () => {
+  if (!input('saved').checked) throw new Error('Confirm that you have written the phrase down')
+  const pw = input('pw1').value
+  checkPasswords(pw, input('pw2').value)
+  await call({ kind: 'create', mnemonic: $('mnemonic').dataset.mnemonic, password: pw, fresh: true })
+  $('mnemonic').replaceChildren()
+  delete $('mnemonic').dataset.mnemonic
+  input('pw1').value = input('pw2').value = ''
+  await refresh()
+})
 $('btn-restore').onclick = () => show('view-restore')
 $('btn-create-back').onclick = $('btn-restore-back').onclick = () => show('view-new')
-$('btn-restore-confirm').onclick = async () => {
-  try {
-    const pw = $<HTMLInputElement>('rpw1').value
-    checkPasswords(pw, $<HTMLInputElement>('rpw2').value)
-    await call({ kind: 'create', mnemonic: $<HTMLTextAreaElement>('restore-words').value, password: pw })
-    $<HTMLTextAreaElement>('restore-words').value = ''
-    await refresh()
-  } catch (e) {
-    fail(e)
-  }
-}
-$('btn-unlock').onclick = async () => {
-  try {
-    await call({ kind: 'unlock', password: $<HTMLInputElement>('unlock-pw').value })
-    $<HTMLInputElement>('unlock-pw').value = ''
-    await refresh()
-  } catch (e) {
-    fail(e)
-  }
-}
+press('btn-restore-confirm', async () => {
+  const pw = input('rpw1').value
+  checkPasswords(pw, input('rpw2').value)
+  const r = await call<{ unanswered: string[] }>({ kind: 'create', mnemonic: $<HTMLTextAreaElement>('restore-words').value, password: pw })
+  $<HTMLTextAreaElement>('restore-words').value = ''
+  input('rpw1').value = input('rpw2').value = ''
+  await refresh()
+  if (r.unanswered.length) fail(notAnswered(r.unanswered))
+})
+press('btn-unlock', async () => {
+  await call({ kind: 'unlock', password: input('unlock-pw').value })
+  input('unlock-pw').value = ''
+  await refresh()
+})
 $('unlock-pw').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') $('btn-unlock').click()
 })
@@ -254,20 +394,87 @@ $('btn-touchid-unlock').onclick = async () => {
     fail(e)
   }
 }
-$('btn-touchid').onclick = async () => {
-  if (state.touchId.method === 'web' && !state.touchId.on) return openBioWindow('enroll')
+
+// ---------- the wallet view ----------
+$('network').onchange = () => {
+  localStorage.setItem(NETWORK_KEY, networkId())
+  clearChain()
+  showChainAccount().catch(fail)
+}
+$('btn-refresh').onclick = () => showChainAccount().catch(fail)
+$('btn-lock').onclick = () => {
+  view = ''
+  call({ kind: 'lock' }).then(refresh, fail)
+}
+$('btn-accounts').onclick = () => showAccounts().catch(fail)
+$('btn-account-details').onclick = () => show('view-account')
+$('btn-settings').onclick = () => show('view-settings')
+for (const b of Array.from(document.querySelectorAll<HTMLElement>('[data-back]'))) b.onclick = () => show('view-main')
+$('btn-copy-account').onclick = () => chain?.account && copy(chain.account, $('balance-note'))
+
+press('btn-faucet', async () => {
+  $('balance-note').textContent = 'Creating the account…'
+  const r = await call<{ account: string }>({ kind: 'faucet', network: networkId(), name: input('faucet-name').value.trim().toLowerCase() })
+  input('faucet-name').value = ''
+  $('chain-account').textContent = r.account
+  $('no-account').classList.add('hidden')
+  // the service's node has the account in a block; the network's public API can be a moment behind it
+  for (let i = 0; i < 6; i++) {
+    await new Promise((ok) => setTimeout(ok, 1500))
+    await showChainAccount()
+    if (chain?.account) break
+  }
+})
+
+// ---------- the account list ----------
+const notAnswered = (networks: string[]) =>
+  `${networks.join(' and ')} did not answer while the wallet looked for this phrase's accounts. If an account or its key type is missing, try "Look for accounts" in the account list later.`
+press('btn-find-accounts', async () => {
+  $('find-result').textContent = 'Looking…'
   try {
-    $<HTMLButtonElement>('btn-touchid').disabled = true
-    if (state.touchId.on) await call({ kind: 'touchIdOff' })
-    else {
-      await call({ kind: 'touchIdOn', password: $<HTMLInputElement>('touchid-pw').value })
-      $<HTMLInputElement>('touchid-pw').value = ''
-    }
+    const r = await call<{ added: number; changed: number; unanswered: string[] }>({ kind: 'findAccounts' })
     await refresh()
+    await showAccounts()
+    $('find-result').textContent =
+      [r.added ? `${r.added} account${r.added > 1 ? 's' : ''} added` : '', r.changed ? `${r.changed} key type${r.changed > 1 ? 's' : ''} updated` : ''].filter(Boolean).join(', ') || 'Nothing new found'
+    if (r.unanswered.length) fail(notAnswered(r.unanswered))
   } catch (e) {
+    $('find-result').textContent = ''
+    throw e
+  }
+})
+press('btn-add-account', async () => {
+  await call<AccountView>({ kind: 'addAccount', name: input('new-account-name').value })
+  input('new-account-name').value = ''
+  show('view-main')
+  await refresh()
+})
+$('new-account-name').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') $('btn-add-account').click()
+})
+
+// ---------- one account ----------
+press('btn-rename', async () => {
+  await call({ kind: 'renameAccount', index: state.account!.index, name: input('account-rename').value })
+  input('account-rename').blur()
+  await refresh()
+  $('renamed').textContent = 'saved'
+  setTimeout(() => ($('renamed').textContent = ''), 2000)
+})
+$('account-rename').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') $('btn-rename').click()
+})
+$('btn-copy').onclick = () => copy(state.account!.publicKey, $('copied'))
+$('btn-hybrid').onclick = async () => {
+  try {
+    $<HTMLButtonElement>('btn-hybrid').disabled = true
+    $('hybrid-status').textContent = '…'
+    const r = await call<{ hybrid: boolean }>({ kind: 'hybrid', network: networkId(), on: !hybridOn })
+    if (chain) chain.hybrid = r.hybrid
+    showHybrid(r.hybrid)
+  } catch (e) {
+    showHybrid(hybridOn)
     fail(e)
-  } finally {
-    $<HTMLButtonElement>('btn-touchid').disabled = false
   }
 }
 $('btn-keytype').onclick = async () => {
@@ -276,53 +483,162 @@ $('btn-keytype').onclick = async () => {
     btn.disabled = true
     $('keytype-result').textContent = 'Switching… (signing, sending, waiting for the chain)'
     const r = await call<{ switched: string[]; failed: string[] }>({
-      kind: 'switchKey', level: Number($<HTMLSelectElement>('keytype').value), password: $<HTMLInputElement>('keytype-pw').value,
+      kind: 'switchKey', level: Number($<HTMLSelectElement>('keytype').value), password: input('keytype-pw').value,
     })
-    $<HTMLInputElement>('keytype-pw').value = ''
+    input('keytype-pw').value = ''
     await refresh()
     $('keytype-result').textContent =
       [...r.switched, ...r.failed.map((f) => `not switched: ${f}`)].join(' · ') || 'Switched (no account on any network yet)'
   } catch (e) {
-    // right under the button: the popup's own error line is at the bottom, out of sight in a long popup
+    // right under the button: the popup's own error line is at the bottom, out of sight in a long view
     $('keytype-result').textContent = `Not switched: ${String((e as Error)?.message ?? e)}`
     fail(e)
   } finally {
     btn.disabled = false
   }
 }
-$('btn-lock').onclick = () => call({ kind: 'lock' }).then(refresh, fail)
-$('btn-copy').onclick = async () => {
-  try {
-    await navigator.clipboard.writeText(state.account!.publicKey)
-    $('copied').textContent = 'copied'
-  } catch (e) {
-    fail(e)
+let removeAsked = 0
+$('btn-remove-account').onclick = async () => {
+  const b = $<HTMLButtonElement>('btn-remove-account')
+  // two clicks within a few seconds: the first one asks
+  if (Date.now() - removeAsked > 5000) {
+    removeAsked = Date.now()
+    b.textContent = `Remove ${state.account!.name}? Click again`
+    setTimeout(() => (b.textContent = 'Remove this account'), 5000)
+    return
   }
-}
-$('network').onchange = () => showChainAccount()
-$('btn-refresh').onclick = () => showChainAccount()
-$('btn-faucet').onclick = async () => {
   try {
-    $<HTMLButtonElement>('btn-faucet').disabled = true
-    const r = await call<{ account: string }>({ kind: 'faucet', network: $<HTMLSelectElement>('network').value })
-    $('chain-account').textContent = r.account
-    setTimeout(() => showChainAccount().catch(fail), 1500) // balance, once the new account is in a block
+    removeAsked = 0
+    b.textContent = 'Remove this account'
+    await call({ kind: 'removeAccount', index: state.account!.index })
+    show('view-main')
+    await refresh()
   } catch (e) {
-    $<HTMLButtonElement>('btn-faucet').disabled = false
     fail(e)
   }
 }
 
-$('btn-hybrid').onclick = async () => {
+// ---------- send ----------
+/** The amount as the chain writes it for this token ("1.5" of "9.3000 HORN" -> "1.5000 HORN"). */
+function quantityOf(amount: string, balance: string): string {
+  const [have, symbol] = balance.split(' ')
+  const precision = have.split('.')[1]?.length ?? 0
+  const m = /^(\d+)(?:[.,](\d*))?$/.exec(amount.trim())
+  if (!m) throw new Error('The amount is not a number')
+  const frac = m[2] ?? ''
+  if (frac.length > precision) throw new Error(`${symbol} has ${precision} decimal places`)
+  const text = `${m[1].replace(/^0+(?=\d)/, '')}${precision ? `.${frac.padEnd(precision, '0')}` : ''}`
+  const units = (x: string) => BigInt(x.replace('.', ''))
+  if (units(text) <= 0n) throw new Error('The amount must be above zero')
+  if (units(text) > units(have)) throw new Error(`The account has ${have} ${symbol}`)
+  return `${text} ${symbol}`
+}
+const sendBalance = () => chain?.balances.find((b) => b.endsWith(` ${$<HTMLSelectElement>('send-token').value}`))
+function showSendToken() {
+  const b = sendBalance()
+  $('send-available').textContent = b ? `${splitAsset(b).join(' ')} available` : ''
+}
+$('btn-send').onclick = () => {
+  if (!chain?.account) return
+  show('view-send')
+  $('send-form').classList.remove('hidden')
+  $('send-review').classList.add('hidden')
+  $('send-result').textContent = ''
+  $('send-from').textContent = `${chain.account} (${state.account!.name})`
+  $('send-network').textContent = chain.network
+  const core = chain.core?.split(' ')[1]
+  const tokens = chain.balances.map((b) => b.split(' ')[1])
+  $<HTMLSelectElement>('send-token').replaceChildren(...tokens.map((t) => new Option(t, t)))
+  if (core && tokens.includes(core)) $<HTMLSelectElement>('send-token').value = core
+  $<HTMLButtonElement>('btn-send-review').disabled = !tokens.length
+  if (!tokens.length) $('send-result').textContent = 'This account holds no tokens to send.'
+  showSendToken()
+}
+$('send-token').onchange = showSendToken
+$('btn-send-max').onclick = () => {
+  const b = sendBalance()
+  if (b) input('send-amount').value = b.split(' ')[0]
+}
+let sending: { to: string; quantity: string; memo: string } | undefined
+$('btn-send-review').onclick = () => {
   try {
-    $<HTMLButtonElement>('btn-hybrid').disabled = true
-    $('hybrid-status').textContent = '…'
-    const r = await call<{ hybrid: boolean }>({ kind: 'hybrid', network: $<HTMLSelectElement>('network').value, on: !hybridOn })
-    showHybrid(r.hybrid)
+    $('error').textContent = ''
+    const b = sendBalance()
+    if (!b || !chain?.account) throw new Error('This account holds no tokens to send')
+    const to = input('send-to').value.trim().toLowerCase()
+    if (!/^[a-z1-5.]{1,12}$/.test(to) || to.endsWith('.')) throw new Error('The recipient is not an account name (1 to 12 characters: a–z, 1–5, dots)')
+    if (to === chain.account) throw new Error('That is this account itself')
+    sending = { to, quantity: quantityOf(input('send-amount').value, b), memo: input('send-memo').value }
+    const [amount, symbol] = splitAsset(sending.quantity)
+    $('review-amount').textContent = amount
+    $('review-symbol').textContent = symbol
+    $('review-to').textContent = to
+    $('review-from').textContent = `${chain.account} (${state.account!.name})`
+    $('review-network').textContent = chain.network
+    $('review-memo').textContent = sending.memo ? `Memo: ${sending.memo}` : 'No memo'
+    $('send-form').classList.add('hidden')
+    $('send-review').classList.remove('hidden')
   } catch (e) {
-    showHybrid(hybridOn)
     fail(e)
   }
 }
+$('btn-send-edit').onclick = () => {
+  $('send-review').classList.add('hidden')
+  $('send-form').classList.remove('hidden')
+}
+press('btn-send-confirm', async () => {
+  if (!sending) return
+  $('send-result').textContent = 'Signing and sending…'
+  try {
+    const r = await call<ActivityItem>({ kind: 'send', network: networkId(), ...sending })
+    sending = undefined
+    input('send-to').value = input('send-amount').value = input('send-memo').value = ''
+    $('send-review').classList.add('hidden')
+    $('send-result').textContent = `Sent ${splitAsset(r.quantity).join(' ')} to ${r.to}. Transaction ${r.transactionId}`
+    await new Promise((ok) => setTimeout(ok, 1500)) // the transfer is in a block by then
+    await showChainAccount()
+  } catch (e) {
+    $('send-result').textContent = ''
+    throw e
+  }
+})
+
+// ---------- receive ----------
+$('btn-receive').onclick = () => {
+  if (!chain?.account) return
+  show('view-receive')
+  $('receive-network').textContent = chain.network
+  $('receive-account').textContent = chain.account
+}
+$('btn-copy-receive').onclick = () => chain?.account && copy(chain.account, $('receive-copied'))
+
+// ---------- settings ----------
+$('btn-touchid').onclick = async () => {
+  if (state.touchId.method === 'web' && !state.touchId.on) return openBioWindow('enroll')
+  try {
+    $<HTMLButtonElement>('btn-touchid').disabled = true
+    if (state.touchId.on) await call({ kind: 'touchIdOff' })
+    else {
+      await call({ kind: 'touchIdOn', password: input('touchid-pw').value })
+      input('touchid-pw').value = ''
+    }
+    await refresh()
+  } catch (e) {
+    fail(e)
+  } finally {
+    $<HTMLButtonElement>('btn-touchid').disabled = false
+  }
+}
+press('btn-phrase', async () => {
+  const { mnemonic } = await call<{ mnemonic: string }>({ kind: 'revealPhrase', password: input('phrase-pw').value })
+  input('phrase-pw').value = ''
+  words($('phrase-words'), mnemonic)
+  $('phrase-ask').classList.add('hidden')
+  $('phrase-shown').classList.remove('hidden')
+})
+$('phrase-pw').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') $('btn-phrase').click()
+})
+$('btn-phrase-hide').onclick = hidePhrase
 
 refresh().catch(fail)

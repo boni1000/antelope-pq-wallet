@@ -35,14 +35,23 @@ async function load() {
   const body = $('body')
   if (v.kind === 'connect') {
     $('title').textContent = 'Connect to this site?'
-    body.append(el('p', 'The site will see this wallet’s public key and can ask it to sign. Every signature needs your approval here.'))
-    if (v.fingerprint) body.append(el('p', `Key ${v.fingerprint}`, 'mono'))
+    body.append(el('p', 'The site will see this account’s public key and can ask it to sign. Every signature needs your approval here.'))
+    if (v.walletAccount) {
+      const card = el('div', undefined, 'card')
+      card.append(el('p', v.walletAccount, 'action-title'))
+      if (v.fingerprint) card.append(el('p', `Key ${v.fingerprint}`, 'mono'))
+      body.append(card)
+    } else {
+      body.append(el('p', 'The account the wallet shows after you unlock it will be connected.', 'muted'))
+    }
+    if (v.alsoConnected?.length) body.append(el('p', `Already connected to this site: ${v.alsoConnected.join(', ')}`, 'muted'))
     $('btn-approve').textContent = 'Connect'
     $('btn-approve-touchid').textContent = `Connect with ${bio}`
   } else {
     $('title').textContent = 'Sign these actions?'
     const head = el('div', undefined, 'card')
     head.append(el('p', `Account ${v.account}`, 'mono'), el('p', `${v.network} · nonce ${v.nonce} · valid until ${v.expiration} UTC`, 'muted'))
+    if (v.walletAccount) head.append(el('p', `Signed by ${v.walletAccount}${v.fingerprint ? ` · key ${v.fingerprint}` : ''}`, 'muted'))
     body.append(head)
     for (const a of v.actions ?? []) {
       const card = el('div', undefined, 'card')

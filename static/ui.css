@@ -44,7 +44,43 @@ ul.sites button { min-height: 28px; padding: 2px 8px; font-size: 12px; }
 button.small { min-height: 28px; padding: 2px 9px; font-size: 13px; }
 .account-row { justify-content: space-between; }
 .balance { font-size: 26px; font-weight: 600; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
-.balance #balance-symbol { font-size: 15px; font-weight: 500; color: var(--muted); }
+.balance span + span { font-size: 15px; font-weight: 500; color: var(--muted); }
 ul.tokens { margin: 4px 0 0; padding: 0; list-style: none; display: grid; gap: 2px; font-variant-numeric: tabular-nums; }
 ul.tokens li { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
 ul.tokens li span:last-child { color: var(--muted); }
+
+/* The wallet view: network and account at the top, sub-views with a Back button */
+.stack { display: grid; gap: 12px; }
+.card .stack, #no-account { gap: 8px; }
+.spread { justify-content: space-between; }
+.row.tight { gap: 6px; flex-wrap: nowrap; min-width: 0; }
+.topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; }
+button.icon { min-height: 36px; width: 36px; padding: 0; display: grid; place-items: center; border-color: var(--line); color: var(--ink); }
+button.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.account-bar { flex-wrap: nowrap; }
+.account-pill { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; text-align: left; background: var(--card); color: var(--ink); border-color: var(--line); padding: 6px 12px 6px 8px; border-radius: 999px; }
+.account-pill:hover, .account-list button.pick:hover { border-color: var(--accent); }
+.account-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chev { color: var(--muted); }
+.avatar { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--line); }
+.chain-account { font-size: 14px; }
+.actions button { flex: 1; }
+.subhead { flex-wrap: nowrap; }
+.subhead h2 { margin: 0; font-size: 16px; }
+ul.account-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+ul.account-list li { display: flex; gap: 6px; align-items: stretch; }
+.account-list button.pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; text-align: left; background: var(--card); color: var(--ink); border-color: var(--line); padding: 8px 10px; border-radius: 8px; }
+.account-list button.pick[aria-current="true"] { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.account-list .who { flex: 1; min-width: 0; display: grid; }
+.account-list .who strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-list .who span { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-list .tick { color: var(--accent); font-weight: 700; }
+ul.activity { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 13px; }
+ul.activity li { display: grid; gap: 1px; }
+ul.activity li span:last-child { color: var(--muted); font-size: 12px; }
+.receive-account { font-size: 20px; font-weight: 600; }
+ul.sites li { align-items: flex-start; }
+ul.sites .site { display: grid; min-width: 0; }
+ul.sites .site span:last-child { color: var(--muted); font-size: 12px; }
+body.popup .error { position: sticky; bottom: 0; background: var(--bg); padding: 4px 0; }
+body.popup .error:empty { padding: 0; min-height: 0; }

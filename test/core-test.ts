@@ -3,7 +3,9 @@ import {
   accountHybridKey,
   accountKeys,
   accountSeed,
+  accountsOf,
   checkPayload,
+  cleanAccountName,
   digestOfScheme,
   hybridKeyFromSeed,
   keysFromSeed,
@@ -13,8 +15,14 @@ import {
   keyFingerprint,
   newMnemonic,
   openVault,
+  openVaultWithKey,
   payloadSigningText,
+  reopenVault,
+  resealVault,
   sealVault,
+  sealVaultWithKey,
+  selectedOf,
+  withAccounts,
   seedFromMnemonic,
   signHybrid,
   signText,
@@ -69,6 +77,34 @@ check('vault opens with the password', (await openVault(sealed, 'correct horse 1
 check('wrong password is refused', await throws(() => openVault(sealed, 'correct horse 2'), 'Wrong password'))
 check('short password is refused', await throws(() => sealVault({ mnemonic: m, accounts: [0] }, 'short'), 'at least 8'))
 check('tampered vault is refused', await throws(() => openVault({ ...sealed, ct: sealed.ct.slice(0, -4) + 'AAAA' }, 'correct horse 1'), 'Wrong password'))
+
+// several accounts in the vault
+const one = await openVault(sealed, 'correct horse 1')
+check('a vault from before several accounts: one account, ML-DSA-44, "Account 1"', JSON.stringify(accountsOf(one)) === JSON.stringify([{ index: 0, name: 'Account 1', level: 44 }]) && selectedOf(one) === 0)
+check('… and its `level` is the type of that account', accountsOf({ mnemonic: m, accounts: [0], level: 1024 })[0].level === 1024)
+const three = withAccounts(one, [{ index: 0, name: 'Main', level: 65 }, { index: 2, name: 'Savings', level: 512 }, { index: 1, name: 'Account 2', level: 1024 }], 2)
+check('account list kept in the vault: order, names, key types, the selected one',
+  JSON.stringify(accountsOf(three)) === JSON.stringify([{ index: 0, name: 'Main', level: 65 }, { index: 2, name: 'Savings', level: 512 }, { index: 1, name: 'Account 2', level: 1024 }]) &&
+  selectedOf(three) === 2 && three.mnemonic === m && three.level === 65)
+check('a selected account that is gone falls back to the first', selectedOf({ ...three, selected: 7 }) === 0)
+check('an empty or broken account list still gives account 0', accountsOf({ mnemonic: m, accounts: [] })[0].index === 0 && accountsOf({ mnemonic: m, accounts: [3, 3, -1, 1.5 as number] }).map((a) => a.index).join() === '3')
+check('a wallet keeps at least one account, 50 at most', await throws(() => withAccounts(one, [], 0), 'at least one') &&
+  await throws(() => withAccounts(one, Array.from({ length: 51 }, (_, index) => ({ index, name: `A${index}`, level: 65 as const })), 0), '50 accounts'))
+check('account names: trimmed, 1 to 32 characters', cleanAccountName('  My   savings ') === 'My savings' && await throws(() => cleanAccountName('   '), 'name') && await throws(() => cleanAccountName('x'.repeat(33)), '32'))
+const made = await sealVaultWithKey(three, 'correct horse 1')
+const opened = await openVaultWithKey(made.vault, 'correct horse 1')
+check('opening gives the same vault key as sealing', opened.key.raw === made.key.raw && /^[0-9a-f]{64}$/.test(made.key.raw) && opened.key.kdf.salt === made.vault.kdf.salt)
+const again = await resealVault(withAccounts(opened.contents, [...accountsOf(opened.contents), { index: 3, name: 'Account 4', level: 65 }], 3), opened.key)
+check('sealed again without the password: new nonce, same salt, still opens with the password',
+  again.cipher.iv !== made.vault.cipher.iv && again.kdf.salt === made.vault.kdf.salt && accountsOf(await openVault(again, 'correct horse 1')).length === 4 &&
+  selectedOf(await openVault(again, 'correct horse 1')) === 3 && (await reopenVault(again, opened.key)).mnemonic === m)
+const otherKey = (await sealVaultWithKey(one, 'correct horse 1')).key
+check('the key of another vault does not open or seal this one', await throws(() => reopenVault(again, otherKey), 'Unlock the wallet again') &&
+  await throws(() => reopenVault(again, { ...opened.key, raw: 'ab'.repeat(32) }), 'Unlock the wallet again') && await throws(() => resealVault(three, { ...opened.key, raw: 'xyz' }), 'No vault key'))
+const k2 = accountKeys(seed, 2, 512), k2b = accountKeys(seedFromMnemonic(m), 2, 512)
+check('every account has its own keys, the same again from the phrase',
+  keyFingerprint(k2.publicKey) === keyFingerprint(k2b.publicKey) && keyFingerprint(k2.publicKey) !== keyFingerprint(accountKeys(seed, 0, 512).publicKey) &&
+  String(accountHybridKey(seed, 2).toPublic()) !== String(accountHybridKey(seed, 0).toPublic()))
 
 // signing text and signatures
 const payload: PqPayload = {

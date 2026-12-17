@@ -29,15 +29,31 @@ When a chain adds ML-DSA as a native key type, the same keys can sign transactio
 ## How the wallet works
 
 - **Keys.** A 24-word BIP-39 recovery phrase is turned into account keys: account *i* gets an ML-DSA-65 key from the 32-byte seed HKDF-SHA256(BIP-39 seed, "antelope-pq-wallet", "ml-dsa-65/*i*"). The phrase alone restores every account.
-- **Key types.** The same phrase also gives ML-DSA-44 ("ml-dsa-44/*i*", 32 bytes), Falcon-512 ("falcon-512/*i*") and Falcon-1024 ("falcon-1024/*i*"; 48-byte seeds). The popup's **Key type** card switches between them: it asks for the wallet password, registers the new key with `pqauth::regkey` on every network where the wallet has an account (signed with the key registered now, and with K1 while the hybrid is on; the hybrid stays as it is), then remembers the new type. Restoring from the phrase finds the account whatever type it was switched to. Falcon key generation takes about 0.1 s (512) and 0.3 s (1024) in the browser, so the wallet keeps derived keys in memory while unlocked.
+- **Several accounts.** One wallet holds many accounts, as MetaMask does. The popup's account button opens the list:
+  - **Add account** takes the next key of the phrase (the lowest account number not in the list) and selects it. It needs no password.
+  - Each account has a name, which you can change under **Details**, and its own key type and K1 hybrid setting.
+  - **Remove this account** only takes it off the list. Its keys are still in the phrase, and **Add account** brings it back.
+  - An account of the wallet is a key. Its *chain account* is the account that registered that key in `pqauth`, found on each network by the key's hash; it can have another name on another network, or none yet.
+  - Restoring a phrase looks for its accounts: account 0, then each next number while its key has a chain account on a network the wallet reaches. Names are kept only in the wallet, so restored accounts are called "Account 1", "Account 2".
+  - **Look for accounts** in the account list runs that search again: for accounts made in another browser, and after a restore during which a network did not answer (the wallet says so when that happens).
+  - The list (numbers, names, key types, the selected one) is inside the encrypted vault. While the wallet is unlocked it keeps the vault's AES key in memory next to the seed, so that it can seal the vault again when the list changes.
+- **Creating a chain account.** An account without a chain account shows **Create the account**, with a name of your choice (12 characters, a–z and 1–5) or a random one. The network's account service makes it and pays for it: the faucet on the dev chain, the relayer on the Alcor testnet and SCPDx (see Networks). The new account has no classical key: its owner, active and `pq` permissions are all held by `pqauth@eosio.code`, so only the wallet's post-quantum key can act for it, and only for the actions the service linked. Its permissions cannot be changed later.
+- **Send and Receive.** **Send** makes an `eosio.token::transfer` from the selected account: recipient, token, amount and memo, then a review step. The wallet signs it with the account's key (and K1 while the hybrid is on) and hands it to the network's relayer; the account's `pq` permission must be linked to `eosio.token::transfer`. What the wallet sent is listed under **Sent from here** (kept in this browser only). **Receive** shows the chain account's name to copy.
+- **Sites.** A site is connected to accounts, not to the whole wallet:
+  - `pq_requestAccounts` connects the account the wallet shows, after you approve it in the wallet's window, which names the account. A site that already has that account is not asked about again.
+  - `pq_accounts` answers with the site's accounts, the selected one first. A site never sees an account's name or number.
+  - `pq_signActions` is signed by the wallet account whose key the chain account registered, whichever account the wallet shows. That account must be connected to the site, and the approval window says which one signs. For an account the site does not have, the site gets the same refusal as for a key that is not the wallet's at all.
+  - `provider.on('accountsChanged', listener)` tells a page when that answer changes: another account selected, the wallet locked or unlocked, the site disconnected.
+  - **Settings → Connected sites** lists each site with its accounts.
+- **Key types.** The same phrase also gives ML-DSA-44 ("ml-dsa-44/*i*", 32 bytes), Falcon-512 ("falcon-512/*i*") and Falcon-1024 ("falcon-1024/*i*"; 48-byte seeds). The **Key type** card under an account's **Details** switches that account between them: it asks for the wallet password, registers the new key with `pqauth::regkey` on every network where the account has a chain account (signed with the key registered now, and with K1 while the hybrid is on; the hybrid stays as it is), then remembers the new type. Restoring from the phrase finds the account whatever type it was switched to. Falcon key generation takes about 0.1 s (512) and 0.3 s (1024) in the browser, so the wallet keeps derived keys in memory while unlocked.
 - **Why ML-DSA-65.** It is NIST category 3, the lowest level that Germany's BSI (TR-02102-1) recommends; ANSSI also prefers level 3 or 5. A key is 1,952 bytes and a signature 3,309 bytes (ML-DSA-44: 1,312 and 2,420).
 - **Keys from the first version.** Wallets made before ML-DSA-65 used ML-DSA-44 ("ml-dsa-44/*i*"), and they keep it. Restoring a phrase looks for an account with its ML-DSA-44 key first and keeps ML-DSA-44 if it finds one. The key kept in the page (browser plugin) also logs in with its ML-DSA-44 key if only that key has an account.
 - **pqauth schemes.** 1 = ML-DSA-44, 3 = ML-DSA-65 (both pure ML-DSA, empty context, over the signed text); 2 = ML-DSA-87 as the QRL Web3 Wallet signs; 4 = Falcon-512 and 5 = Falcon-1024 (Falcon Round 3 with padded signatures, 666 and 1,280 bytes, over the signed text). Falcon here is Round 3, not FN-DSA: FIPS 206 is not final and will probably not be compatible, so treat Falcon keys as a test. 6 = HSS / LMS (RFC 8554, NIST SP 800-208; SHA-256, one or two levels; 60-byte key): a stateful hash-based key, experimental and contract-only for now (the wallet does not make these keys). Each one-time key may sign once: the contract keeps every key's next unused index in the table `lmsstate`, never resets it (not even when the key is registered again, deleted or moved to another account), refuses lower indexes, and lets the key's last index sign only a key rotation. The contract cannot stop two copies of a wallet from signing the same unused index, so a wallet with such a key must save its counter before every signature and never run in two places at once.
 - **What is signed.** A readable text: "Alcor Chain post-quantum actions", "Sign only in an app you trust", then the hex digest of chain id, contract, account, nonce, expiry and actions. ML-DSA-65 and Falcon-1024 keys sign a SHA-512 digest; ML-DSA-44, Falcon-512 and QRL keys a SHA-256 digest. A signature over a digest is only as strong as the digest's collision resistance, and SHA-256 gives NIST category 2: enough for ML-DSA-44, but it would hold ML-DSA-65 below its category 3. (The QRL wallet hashes the text again with keccak-256, which caps it at category 2 whatever digest the text carries.) Wallet and contract both take the digest from the scheme the account registered.
-- **Optional K1 hybrid.** An account can also require a classical K1 signature, switched on and off in the popup. The K1 key comes from the same phrase (HKDF-SHA256(BIP-39 seed, "antelope-pq-wallet", "k1/*i*")) and signs sha256 of the same text. With it on, `pqauth::exec` needs both signatures, so the account stays safe while either ML-DSA or K1 holds (BSI recommends post-quantum signatures only in such a hybrid for now); changing or removing it needs both as well. In `pqauth` it is an optional last field of `regkey` (`hybrid_key`) and of `exec` (`hybrid_sig`), so callers that leave them out are unaffected. On the dev chain it adds about 150 µs of CPU and 64 B of NET per transaction. The key kept in the page has the same option; the QRL wallet has no K1 key, so it cannot use it.
+- **Optional K1 hybrid.** An account can also require a classical K1 signature, switched on and off under the account's **Details**. The K1 key comes from the same phrase (HKDF-SHA256(BIP-39 seed, "antelope-pq-wallet", "k1/*i*")) and signs sha256 of the same text. With it on, `pqauth::exec` needs both signatures, so the account stays safe while either ML-DSA or K1 holds (BSI recommends post-quantum signatures only in such a hybrid for now); changing or removing it needs both as well. In `pqauth` it is an optional last field of `regkey` (`hybrid_key`) and of `exec` (`hybrid_sig`), so callers that leave them out are unaffected. On the dev chain it adds about 150 µs of CPU and 64 B of NET per transaction. The key kept in the page has the same option; the QRL wallet has no K1 key, so it cannot use it.
 - **Balance.** The popup opens on the account card, as MetaMask does. It shows:
-  - the network;
-  - the account this key has there;
+  - the network (the wallet remembers the last one) and the selected account;
+  - the chain account this account's key has there;
   - its core token in large type (HORN on the Alcor testnet, SYS on SCPDx);
   - its other `eosio.token` tokens below that.
 
@@ -48,13 +64,14 @@ When a chain adds ML-DSA as a native key type, the same keys can sign transactio
     - After the fingerprint, the passkey gives a 32-byte secret for a stored salt. HKDF-SHA256 turns it into an AES-256-GCM key.
     - Only the password encrypted with that key is stored, with the passkey's id as associated data. Without the fingerprint it opens nothing.
 - **At rest.** The phrase is encrypted with your password: scrypt (N = 2¹⁵, r = 8, p = 1) gives an AES-256-GCM key. Only the sealed vault is written to storage.
-- **Unlocked.** The unlocked seed lives only in the background worker's memory (`storage.session`, never written to disk). It locks after 15 idle minutes.
+- **Unlocked.** The unlocked seed, the vault's key and the account list live only in the background worker's memory (`storage.session`, never written to disk). It locks after 15 idle minutes.
 - **Signing.** A page sends the whole payload: chain, account, nonce, expiry and actions. The wallet then:
   1. checks the payload's shape, that the chain is known, that the contract is that network's `pqauth`, and that every action is authorized only as `account@pq`;
   2. decodes the actions with ABIs it fetches itself and shows them in its own window;
-  3. after you approve, checks that the account's registered key is this wallet's key, builds the signed text itself and signs it.
+  3. after you approve, checks that the account's registered key is the key of one of this wallet's accounts that the site is connected to, builds the signed text itself and signs it with that account's key.
 
   A page never supplies the text that is signed.
+- **Recovery phrase.** **Settings → Recovery phrase** shows the 24 words again after the wallet password.
 
 ## Build and try
 
@@ -76,13 +93,22 @@ npm run test:chain       # Node: each key level only with its own digest; the K1
 
 ## Networks
 
-| Network | Chain API | Relayer | pqauth contract |
+| Network | Chain API | Relayer and account service | pqauth contract |
 |---|---|---|---|
-| Dev chain | `http://localhost:28952` (`example/serve.mjs`) | `localhost:28952/relay` | `pqauth` |
+| Dev chain | `http://localhost:28952` (`example/serve.mjs`) | `localhost:28952/relay`, faucet `localhost:28952/faucet` | `pqauth` |
 | Alcor testnet | `https://api.acc.alcor.exchange` | `localhost:28960` | `tvpqauth1111` |
 | SCPDx | `https://scpdx.blockchain2.uni-plovdiv.net` | `localhost:28961` | `tvpqauth1111` |
 
-Only the dev chain has a faucet. On the other two, an account needs its `pq` permission given to `tvpqauth1111@eosio.code` and the wallet's public key registered with `regkey`. The relayers there are expected on this machine: run `tools/relayer.mjs` (`API`, `RELAYER`, `CONTRACT=tvpqauth1111`, `KEYFILE`, `PORT`), or forward the operator's with `ssh -N -L 28960:127.0.0.1:28960 -L 28961:127.0.0.1:28961 <host>`.
+The relayers of the Alcor testnet and SCPDx are expected on this machine: run `tools/relayer.mjs` (`API`, `RELAYER`, `CONTRACT=tvpqauth1111`, `KEYFILE`, `PORT`), or forward the operator's with `ssh -N -L 28960:127.0.0.1:28960 -L 28961:127.0.0.1:28961 <host>`.
+
+**Accounts.** On the dev chain `tools/devfaucet.mjs` makes them: it takes the account name asked for, links `pq` to `eosio.token::transfer` when the chain has `eosio.token`, and with `TOKEN="100.0000 PQT"` gives each new account tokens to try **Send** with. On a chain with the system contract the relayer makes them, with `ENROLL=1`:
+
+- `POST /enroll {scheme, pubkey, name?}` creates the account (`newaccount`, `buyrambytes`, `delegatebw`), gives it the `pq` permission held by the contract, links `pq` to `regkey` and to the actions in `LINKS` (default `eosio.token::transfer`), registers the key, and hands owner and active to the contract. `GIFT` sends the new account some tokens.
+- The relayer's account pays: `RAM_BYTES` of RAM (16 KB, about 0.25 HORN or SYS today) and the gift. The stake (`STAKE_CPU`, `STAKE_NET`) is needed only for the setup transaction; the relayer takes it back right after, and the chain returns it three days later.
+- Before it pays, it refuses a name that is taken, a key that already has an account, and a request when its account has too little. `ENROLL_MAX_PER_DAY` (10) bounds what it spends.
+- Web pages cannot call `/enroll`: a request with a web page's `Origin` is refused, so a site cannot order accounts behind your back. The wallet extension and command-line tools can.
+- `ENROLL_DRY=1` checks a configuration without spending: it builds every transaction and lets the node run the first one without keeping it.
+- An account that already exists can still be joined by hand: give its `pq` permission to `tvpqauth1111@eosio.code` and register the wallet account's public key (**Details → Copy public key**) with `regkey`.
 
 `example/transfer.html` sends tokens from such an account on either chain: run `node example/serve.mjs` and open `http://localhost:28952/transfer.html`. The SCPDx API goes through `serve.mjs`, because that endpoint sends its CORS header twice and browsers refuse it.
 
@@ -94,7 +120,7 @@ Only the dev chain has a faucet. On the other two, an account needs its `pq` per
 
 ### Touch ID in Chrome, Edge and Brave
 
-Turn it on in the popup's **Touch ID** card (**Windows Hello** on Windows).
+Turn it on in the **Touch ID** card of the popup's **Settings** (**Windows Hello** on Windows).
 
 - **Turning it on.** A small window opens and asks for the wallet password. The browser makes a passkey for the extension, with one or two fingerprints, and the wallet stores the password encrypted with the passkey's secret.
 - **Using it.** The locked popup's **Unlock with Touch ID** opens the same window, which unlocks after a fingerprint. The approval window's **Connect / Sign with Touch ID** works in place.
@@ -119,7 +145,7 @@ After every rebuild, repeat step 4 if Safari no longer lists the extension.
 
 Safari may clear an unsigned extension's storage when it turns the extension off and on again, so the app keeps a copy of the encrypted wallet in its own container (`~/Library/Containers/io.github.boni1000.antelope-pq-wallet.Extension/Data/Library/Application Support/AntelopePQWallet/`). After a restart the wallet reads it back and asks only for the password, not the recovery phrase. The copy is the same password-encrypted vault the extension stores; the native code is in [safari-native/](safari-native/).
 
-In Safari the wallet can also unlock with Touch ID: turn it on in the popup's **Touch ID** card with the wallet password. The app keeps the password in the login keychain and gives it back only after a fingerprint check; adding or removing a fingerprint in System Settings turns it off. The popup and the approval window then show a Touch ID button; the password keeps working.
+In Safari the wallet can also unlock with Touch ID: turn it on in the **Touch ID** card of the popup's **Settings** with the wallet password. The app keeps the password in the login keychain and gives it back only after a fingerprint check; adding or removing a fingerprint in System Settings turns it off. The popup and the approval window then show a Touch ID button; the password keeps working.
 
 ## License
 
