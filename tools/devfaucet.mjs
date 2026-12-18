@@ -6,7 +6,7 @@
 //   to pqauth@eosio.code. With TOKEN set and eosio.token on the chain, the new account gets that many tokens from eosio.
 // The result has no classical key at all: only post-quantum signatures through pqauth can act for it.
 // DEV ONLY: the dev key creates the account. Env: API, KEYFILE (dev key, also eosio's), PORT (28951),
-// TOKEN (e.g. "100.0000 PQT"; none by default)
+// TOKEN (e.g. "100.0000 PQT"; none by default), LINKS (more actions for pq: code::action, comma separated)
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -18,6 +18,7 @@ const { APIClient, PrivateKey, Action, Transaction, SignedTransaction } = create
 const API = process.env.API || 'http://127.0.0.1:28888';
 const PORT = Number(process.env.PORT || 28951);
 const TOKEN = process.env.TOKEN || '';
+const LINKS = (process.env.LINKS || '').split(',').filter(Boolean).map((x) => x.trim().split('::'));
 // public key bytes by pqauth scheme: ML-DSA-44, QRL ML-DSA-87, ML-DSA-65, Falcon-512, Falcon-1024
 const KEY_SIZE = { 1: 1312, 2: 2592, 3: 1952, 4: 897, 5: 1793 };
 const key = PrivateKey.from(readFileSync(process.env.KEYFILE, 'utf8').match(/Private key: (\S+)/)[1]);
@@ -78,6 +79,7 @@ async function enroll({ scheme, pubkey, name }) {
       { account: 'eosio', name: 'linkauth', authorization: as('active'), data: { account, code: 'pqecho', type: 'hello', requirement: 'pq' } },
       { account: 'eosio', name: 'linkauth', authorization: as('active'), data: { account, code: 'pqauth', type: 'regkey', requirement: 'pq' } },
       ...(token ? [{ account: 'eosio', name: 'linkauth', authorization: as('active'), data: { account, code: 'eosio.token', type: 'transfer', requirement: 'pq' } }] : []),
+      ...LINKS.map(([code, type]) => ({ account: 'eosio', name: 'linkauth', authorization: as('active'), data: { account, code, type, requirement: 'pq' } })),
       { account: 'pqauth', name: 'regkey', authorization: as('active'), data: { account, scheme, pubkey } },
       { account: 'eosio', name: 'updateauth', authorization: as('owner'), data: { account, permission: 'active', parent: 'owner', auth: codeAuth } },
       { account: 'eosio', name: 'updateauth', authorization: as('owner'), data: { account, permission: 'owner', parent: '', auth: codeAuth } },

@@ -121,6 +121,14 @@ The relayers of the Alcor testnet and SCPDx are expected on this machine: `npm r
 - The relayer checks every payload's nonce and signatures itself, then has the node run the transaction without keeping it, and sends only what succeeds. nodeos blocks an account for a while after a few failed transactions, so otherwise one user could stop the relayer for all.
 - `GET /info` says what a relayer does. `npm run test:relayer` tests all of this without a chain.
 
+**Login in a web app.** `npm run plugin` makes the WharfKit plugin as one file, `dist/plugin/walletPluginPq.js`, for apps without a build step for TypeScript (Create React App). Copy it into the app and add it next to the other wallets:
+
+```js
+new SessionKit({ …, walletPlugins: [new WalletPluginAnchor(), new WalletPluginPqExtension({ relayer: 'https://scpdx.blockchain2.uni-plovdiv.net/pq', contract: 'tvpqauth1111' })] })
+```
+
+The session signs as `account@pq`, so every action the app uses must be linked to the account's `pq` permission (`LINKS` of the relayer for new accounts). A contract that also wants something from the account's *active* permission cannot get it from these accounts.
+
 `example/transfer.html` sends tokens from such an account on either chain: run `node example/serve.mjs` and open `http://localhost:28952/transfer.html`. The SCPDx API goes through `serve.mjs`, because that endpoint sends its CORS header twice and browsers refuse it.
 
 ## Browsers

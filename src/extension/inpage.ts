@@ -7,6 +7,13 @@
 // The payload is what pqauth signs over: chain id, contract, account, nonce, expiration, actions (data as hex).
 import { ACCOUNTS_CHANGED, FROM_CONTENT, FROM_PAGE, WALLET_INFO } from './shared.js'
 
+/** crypto.randomUUID exists only on HTTPS pages and localhost; some sites the wallet serves are plain HTTP. */
+const uuid = () =>
+  crypto.randomUUID?.() ??
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (b, i) => (i === 6 ? (b & 15) | 64 : i === 8 ? (b & 63) | 128 : b).toString(16).padStart(2, '0'))
+    .join('')
+    .replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-')
+
 const waiting = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; method: string }>()
 
 type Listener = (accounts: unknown) => void
@@ -58,14 +65,14 @@ const provider = Object.freeze({
   },
   request({ method, params }: { method: string; params?: unknown[] }): Promise<unknown> {
     return new Promise((resolve, reject) => {
-      const id = crypto.randomUUID()
+      const id = uuid()
       waiting.set(id, { resolve, reject, method })
       window.postMessage({ source: FROM_PAGE, id, method, params: params ?? [] }, location.origin)
     })
   },
 })
 
-const info = Object.freeze({ uuid: crypto.randomUUID(), ...WALLET_INFO })
+const info = Object.freeze({ uuid: uuid(), ...WALLET_INFO })
 const announce = () => window.dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail: Object.freeze({ info, provider }) }))
 window.addEventListener('eip6963:requestProvider', announce)
 announce()

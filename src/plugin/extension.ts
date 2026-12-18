@@ -44,6 +44,9 @@ export class WalletPluginPqExtension extends PqWalletPlugin {
   readonly metadata = WalletPluginMetadata.from({
     name: 'Antelope PQ Wallet',
     description: 'Post-quantum keys in the Antelope PQ Wallet browser extension',
+    logo: WALLET_INFO.icon,
+    homepage: 'https://github.com/boni1000/antelope-pq-wallet',
+    download: 'https://github.com/boni1000/antelope-pq-wallet/releases/latest',
   })
 
   private readonly options: WalletPluginPqExtensionOptions
@@ -88,7 +91,7 @@ export class WalletPluginPqExtension extends PqWalletPlugin {
 
   private async provider(): Promise<Eip1193Like> {
     const p = this.options.provider ?? (await discoverPqExtension(this.options.discoveryMs ?? 300))
-    if (!p) throw new Error('The Antelope PQ Wallet extension is not in this browser')
+    if (!p) throw new Error('The Antelope PQ Wallet extension is not in this browser, or not allowed on this site. Download: https://github.com/boni1000/antelope-pq-wallet/releases/latest')
     return p
   }
 }

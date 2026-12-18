@@ -18,7 +18,8 @@ const RELEASES = {
     name: 'SCPDx',
     token: 'SYS',
     hosts: ['https://scpdx.blockchain2.uni-plovdiv.net/*'],
-    sites: ['https://*.scpdx.net/*', 'https://*.uni-plovdiv.net/*'],
+    // the last one: SCPDx apps served by address over plain HTTP (a match pattern has no port, so all ports)
+    sites: ['https://*.scpdx.net/*', 'https://*.uni-plovdiv.net/*', 'http://195.230.127.227/*'],
     key: 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyIbUrnpn/IftC698fp9nli/QzS97uSQQdBkMVHe0efLvui1gUhTgs1heItV7Egk3nOSUSp+LZAX7CtHY9UJ5KSWRr54FIf9XTCg90JSr59m4LBzzIsItz11FZBeSAPvX9fJX0UP+cpwxVWpfULzfqxZ6syWatTUZVuCJsQw83hDeUYX9DDf1Ep3359m/ZgZuHCqkLiXa12oQN8qvbeOoNawoitYON4TyvJyMJWJNcxjhujFiqFDnxl9ilN3X37BMB0CmSGLNLnsMJ3O15h/lM6wSxIj6o6CiPjPhut7hDfbNNlRteTnJfPZULBjEiVieRhlrDg7Qc74/AM1Wgn2faQIDAQAB',
   },
   'alcor-testnet': {
