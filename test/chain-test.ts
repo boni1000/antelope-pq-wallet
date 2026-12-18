@@ -99,5 +99,17 @@ const h7 = await setHybrid(a65.account, a65.keys, null, k1)
 const h8 = await hello(a65.account, a65.keys, 3, 'hybrid off again')
 check('hybrid turned off with both signatures; ML-DSA alone works again', h7 === '' && h8 === '', (h7 || h8).slice(0, 80))
 
+// rightly signed, but the transfer is more than the account has: the relayer's trial run stops it, so the node never
+// counts it as a failed transaction of the relayer's account (it blocks an account after a few of those)
+const tokenAbi = ABI.from((await post<{ abi: unknown }>('/v1/chain/get_abi', { account_name: 'eosio.token' })).abi as never)
+const pay = (quantity: string) =>
+  exec(a65.account, a65.keys, 3, [{ account: 'eosio.token', name: 'transfer', authorization: [{ actor: a65.account, permission: 'pq' }],
+    data: Serializer.encode({ object: { from: a65.account, to: 'eosio', quantity, memo: '' }, type: 'transfer', abi: tokenAbi }).hexString }])
+const poor: string[] = []
+for (let i = 0; i < 8; i++) poor.push(await pay('5000.0000 PQT'))
+check('eight transfers of more than the balance are refused with the contract’s reason', poor.every((e) => e.includes('overdrawn balance')), poor[0].slice(0, 80))
+const p9 = await pay('1.0000 PQT')
+check('and the next good one goes through at once', p9 === '', p9.slice(0, 80) || last)
+
 console.log(failed ? `${failed} failed` : 'all passed')
 process.exit(failed ? 1 : 0)

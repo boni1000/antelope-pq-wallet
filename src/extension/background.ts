@@ -884,10 +884,11 @@ async function control(msg: Record<string, unknown>): Promise<unknown> {
       if (!n.faucet) throw new Error(`${n.name} has no account service`)
       const name = String(msg.name ?? '').trim()
       if (name && !/^[a-z1-5]{12}$/.test(name)) throw new Error('An account name has 12 characters: a–z and 1–5')
+      if (n.invite && !String(msg.invite ?? '').trim()) throw new Error('Enter the invite code you were given')
       const me = accountView(s, selectedAccount(s))
       const r = await fetch(`${n.faucet.replace(/\/$/, '')}/enroll`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ scheme: me.scheme, pubkey: me.publicKey, ...(name ? { name } : {}) }),
+        body: JSON.stringify({ scheme: me.scheme, pubkey: me.publicKey, ...(name ? { name } : {}), ...(n.invite ? { invite: String(msg.invite ?? '').trim() } : {}) }),
       }).catch((e) => {
         throw new Error(`The account service of ${n.name} did not answer (${(e as Error).message})`)
       })

@@ -129,6 +129,10 @@ async function showChainAccount() {
     $('actions').classList.toggle('hidden', !r.account)
     $('no-account').classList.toggle('hidden', !!r.account)
     $('faucet-wrap').classList.toggle('hidden', !net.faucet)
+    $('invite-wrap').classList.toggle('hidden', !net.invite)
+    $('faucet-owner').textContent = net.owner
+      ? `Its owner permission is held by ${net.owner}: they can link it to more apps, or give it a new key if you lose your recovery phrase.`
+      : 'Its permissions cannot be changed later.'
     $('no-faucet-note').classList.toggle('hidden', !!net.faucet)
     $('no-faucet-note').textContent = `${net.name} has no account service. Somebody with an account there creates one for you, gives its ${net.permission} permission to ${net.contract}@eosio.code and registers this account's public key (Details → Copy public key) with ${net.contract}::regkey.`
     $<HTMLButtonElement>('btn-faucet').disabled = false
@@ -474,8 +478,11 @@ $('btn-copy-account').onclick = () => chain?.account && copy(chain.account, $('b
 
 press('btn-faucet', async () => {
   $('balance-note').textContent = 'Creating the account…'
-  const r = await call<{ account: string }>({ kind: 'faucet', network: networkId(), name: input('faucet-name').value.trim().toLowerCase() })
-  input('faucet-name').value = ''
+  const r = await call<{ account: string }>({ kind: 'faucet', network: networkId(), name: input('faucet-name').value.trim().toLowerCase(), invite: input('faucet-invite').value.trim() }).catch((e) => {
+    $('balance-note').textContent = `No account for this key on ${network().name} yet.`
+    throw e
+  })
+  input('faucet-name').value = input('faucet-invite').value = ''
   $('chain-account').textContent = r.account
   $('no-account').classList.add('hidden')
   // the service's node has the account in a block; the network's public API can be a moment behind it

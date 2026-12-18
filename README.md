@@ -101,16 +101,25 @@ npm run test:chain       # Node: each key level only with its own digest; the K1
 | Alcor testnet | `https://api.acc.alcor.exchange` | `localhost:28960` | `tvpqauth1111` |
 | SCPDx | `https://scpdx.blockchain2.uni-plovdiv.net` | `localhost:28961` | `tvpqauth1111` |
 
-The relayers of the Alcor testnet and SCPDx are expected on this machine: run `tools/relayer.mjs` (`API`, `RELAYER`, `CONTRACT=tvpqauth1111`, `KEYFILE`, `PORT`), or forward the operator's with `ssh -N -L 28960:127.0.0.1:28960 -L 28961:127.0.0.1:28961 <host>`.
+The relayers of the Alcor testnet and SCPDx are expected on this machine: `npm run build`, then run `dist/tools/relayer.mjs`, one file that needs only Node 18 or later (`API`, `RELAYER`, `CONTRACT=tvpqauth1111`, `KEYFILE`, `PORT`), or forward the operator's with `ssh -N -L 28960:127.0.0.1:28960 -L 28961:127.0.0.1:28961 <host>`.
 
 **Accounts.** On the dev chain `tools/devfaucet.mjs` makes them: it takes the account name asked for, links `pq` to `eosio.token::transfer` when the chain has `eosio.token`, and with `TOKEN="100.0000 PQT"` gives each new account tokens to try **Send** with. On a chain with the system contract the relayer makes them, with `ENROLL=1`:
 
 - `POST /enroll {scheme, pubkey, name?}` creates the account (`newaccount`, `buyrambytes`, `delegatebw`), gives it the `pq` permission held by the contract, links `pq` to `regkey` and to the actions in `LINKS` (default `eosio.token::transfer`), registers the key, and hands owner and active to the contract. `GIFT` sends the new account some tokens.
 - The relayer's account pays: `RAM_BYTES` of RAM (16 KB, about 0.25 HORN or SYS today) and the gift. The stake (`STAKE_CPU`, `STAKE_NET`) is needed only for the setup transaction; the relayer takes it back right after, and the chain returns it three days later.
 - Before it pays, it refuses a name that is taken, a key that already has an account, and a request when its account has too little. `ENROLL_MAX_PER_DAY` (10) bounds what it spends.
-- Web pages cannot call `/enroll`: a request with a web page's `Origin` is refused, so a site cannot order accounts behind your back. The wallet extension and command-line tools can.
+- Web pages cannot call `/enroll`: only a browser extension's `Origin` is answered, or none (command-line tools), so a site cannot order accounts behind your back.
+- `OWNER=actor@permission` gives the owner permission of new accounts to that authority instead of the contract. Without it an account's permissions are fixed for good; with it, that authority can link the account to more apps or register a new key after a lost phrase. On a private chain `eosio@active` (the producers) gives nobody a new power.
 - `ENROLL_DRY=1` checks a configuration without spending: it builds every transaction and lets the node run the first one without keeping it.
 - An account that already exists can still be joined by hand: give its `pq` permission to `tvpqauth1111@eosio.code` and register the wallet account's public key (**Details → Copy public key**) with `regkey`.
+
+**For users on other computers.** The release build and the relayer's settings for this:
+
+- `npm run release` makes one zip per network (SCPDx, Alcor testnet), `dist/antelope-pq-wallet-<network>-<version>.zip`, for Chrome, Edge and Brave, with its sha256 and an install guide ([docs/INSTALL-chrome.md](docs/INSTALL-chrome.md)). Each zip has only its network, over public HTTPS, and works only on the sites listed in [scripts/release.mjs](scripts/release.mjs), so the browser does not warn about access to every website. Its extension id is fixed, so a new version in another folder keeps the wallet.
+- The relayer stays on `127.0.0.1`; an HTTPS proxy on the same host passes a path such as `/pq/` to it and sets `X-Real-IP`. Then set `TRUST_PROXY=1`, `RATE_EXEC` (requests per address and minute) and `RATE_ENROLL` (accounts per address and hour).
+- `INVITES=<file>` makes every new account need an invite code. `node dist/tools/invites.mjs <file> add 10 "note"` prints ten codes, each for one account; the file keeps only their hashes. `list` shows what is left, `drop "note"` removes codes. `MADE=<file>` keeps the count for `ENROLL_MAX_PER_DAY` over a restart.
+- The relayer checks every payload's nonce and signatures itself, then has the node run the transaction without keeping it, and sends only what succeeds. nodeos blocks an account for a while after a few failed transactions, so otherwise one user could stop the relayer for all.
+- `GET /info` says what a relayer does. `npm run test:relayer` tests all of this without a chain.
 
 `example/transfer.html` sends tokens from such an account on either chain: run `node example/serve.mjs` and open `http://localhost:28952/transfer.html`. The SCPDx API goes through `serve.mjs`, because that endpoint sends its CORS header twice and browsers refuse it.
 

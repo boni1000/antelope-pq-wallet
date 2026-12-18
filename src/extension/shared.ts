@@ -25,6 +25,10 @@ export interface Network {
   relayer: string
   /** Base URL of the service that makes accounts for the wallet (POST /enroll), if this network has one. */
   faucet?: string
+  /** The account service asks for an invite code */
+  invite?: boolean
+  /** Who can change an account the service made, for the popup; nobody when missing */
+  owner?: string
   /** pqauth contract and the permission it is given. */
   contract: string
   permission: string
@@ -36,7 +40,7 @@ export interface Network {
  *   ssh -N -L 28960:127.0.0.1:28960 -L 28961:127.0.0.1:28961 relayhost
  * There the relayer also makes the accounts (tools/relayer.mjs with ENROLL=1), paid by the relayer's account.
  */
-export const NETWORKS: Network[] = [
+const LOCAL_NETWORKS: Network[] = [
   {
     id: 'dev',
     name: 'Dev chain (localhost:28952)',
@@ -65,6 +69,38 @@ export const NETWORKS: Network[] = [
     permission: 'pq',
   },
 ]
+
+/** The same chains for a release build (scripts/release.mjs): everything over public HTTPS, nothing on this machine. */
+const PUBLIC_NETWORKS: Network[] = [
+  {
+    id: 'scpdx',
+    name: 'SCPDx',
+    api: 'https://scpdx.blockchain2.uni-plovdiv.net',
+    relayer: 'https://scpdx.blockchain2.uni-plovdiv.net/pq',
+    faucet: 'https://scpdx.blockchain2.uni-plovdiv.net/pq',
+    invite: true,
+    owner: 'the chain’s producers (eosio)',
+    contract: 'tvpqauth1111',
+    permission: 'pq',
+  },
+  {
+    // its relayer runs on the SCPDx server too, under a path of its own
+    id: 'alcor-testnet',
+    name: 'Alcor testnet',
+    api: 'https://api.acc.alcor.exchange',
+    relayer: 'https://scpdx.blockchain2.uni-plovdiv.net/pq-alcor',
+    faucet: 'https://scpdx.blockchain2.uni-plovdiv.net/pq-alcor',
+    invite: true,
+    contract: 'tvpqauth1111',
+    permission: 'pq',
+  },
+]
+
+/** Set by scripts/release.mjs: true, and the network ids of the release; neither is defined in the ordinary build. */
+declare const __RELEASE__: boolean | undefined
+declare const __RELEASE_NETWORKS__: string[]
+export const NETWORKS: Network[] =
+  typeof __RELEASE__ !== 'undefined' && __RELEASE__ ? PUBLIC_NETWORKS.filter((n) => __RELEASE_NETWORKS__.includes(n.id)) : LOCAL_NETWORKS
 
 /** Methods a page may call: provider.request({ method, params }). */
 export type RpcMethod = 'pq_requestAccounts' | 'pq_accounts' | 'pq_signActions'

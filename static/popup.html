@@ -81,8 +81,10 @@
         <div id="faucet-wrap" class="stack">
           <label>Account name (12 characters: a–z, 1–5; empty for a random one)
             <input id="faucet-name" class="mono" maxlength="12" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+          <label id="invite-wrap" class="hidden">Invite code
+            <input id="faucet-invite" class="mono" maxlength="40" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
           <div class="row"><button id="btn-faucet">Create the account</button></div>
-          <p id="faucet-note" class="muted">Made and paid for by this network's account service; it can take a few seconds. The account has no classical key: only this wallet's post-quantum key can act for it, and its permissions cannot be changed later.</p>
+          <p id="faucet-note" class="muted">Made and paid for by this network's account service; it can take a few seconds. The account has no classical key: this wallet's post-quantum key acts for it. <span id="faucet-owner"></span></p>
         </div>
         <p id="no-faucet-note" class="muted hidden"></p>
       </div>

@@ -8,6 +8,7 @@
 - **Browser.** A compromised browser or extension store build can take the key, as with any extension wallet. The unlocked seed and the vault's key are kept in the background worker's memory, never in a web page.
 - **Several accounts, one phrase.** Every account of a wallet comes from the same recovery phrase and is unlocked by the same password: whoever has either has all of them. A site sees only the accounts connected to it, but the accounts of one wallet are not hidden from each other in any other way.
 - **Accounts the wallet creates** (dev faucet, or the relayer's account service) have no classical key: owner and active are held by `pqauth@eosio.code`. If `pqauth` has a bug, such an account cannot be recovered with a classical key. Its permissions can never be changed either, so it can only ever do the actions the service linked (token transfers and changing its own key).
-- **The account service** spends the relayer account's tokens. It refuses web pages and has a daily limit, but anything else that can reach its port can order accounts: keep it on `127.0.0.1`.
+- **The account service** spends the relayer account's tokens. It refuses web pages and has a daily limit, but anything else that can reach its port can order accounts: keep it on `127.0.0.1`, or behind an HTTPS proxy with invite codes (`INVITES`) and limits per address.
+- **`OWNER`**, if the relayer sets it, can change every account it made, also take it over. The wallet's popup says who that is.
 
 Please report problems through GitHub issues. Do not put anything of value behind these keys.
