@@ -1,6 +1,6 @@
 {
   "name": "antelope-pq-wallet",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Browser extension wallet with post-quantum (ML-DSA) keys for Antelope chains, through the pqauth contract. Testnet only, not reviewed.",
   "license": "MIT",

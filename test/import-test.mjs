@@ -178,7 +178,7 @@ for (const type of ['K1', 'R1', 'EM', 'ED']) {
   const error = await importKey(a, other, { type: type === 'EM' ? 'EM' : '', label: `My ${type}` }) // as the other wallet exports it
   check(`${type}: imported, finds its account and its balance`, !error && (await t(a, 'account-name')) === `My ${type}` && (await t(a, 'chain-account')) === account[type] && (await t(a, 'balance-amount')) === '100.0000', error || `${await t(a, 'chain-account')} ${await t(a, 'balance-amount')}`)
   if (type === 'K1') {
-    check('a key with one account offers no choice', await a.isHidden('#authority-wrap'))
+    check('a key that is active and owner of one account: active is used, owner can be chosen', (await a.isVisible('#authority')) && (await a.inputValue('#authority')) === `${account.K1}@active` && (await a.locator('#authority option').allTextContents()).join() === `${account.K1}@active,${account.K1}@owner`)
     await shot(a, 'k1')
   }
   const before = await balance(to)
@@ -326,6 +326,27 @@ for (const type of ['K1', 'R1']) {
   const r = await job
   check(`${type}: logs in to a site with WharfKit and signs there`, r.who === `${account[type]}@active` && (await balance(account[type])) === 97.5, r.error ?? `${r.who} ${r.id?.slice(0, 8)}`)
   check(`${type}: the windows name the account and show the decoded transfer`, connect.body.includes(`My ${type}`) && sign.title === 'Sign this transaction?' && sign.body.includes('eosio.token :: transfer') && sign.body.includes(`as ${account[type]}@active`) && sign.body.includes('1.0000 PQT') && sign.body.includes(`Signed by My ${type}`))
+}
+// another permission of the same account: the site and the wallet's own transfers use it
+{
+  await pick('My K1')
+  const use = async (permission) => {
+    await a.reload()
+    await a.waitForSelector('#view-main:not(.hidden)')
+    await settled(a)
+    await a.selectOption('#authority', `${account.K1}@${permission}`)
+    await a.waitForFunction(() => document.getElementById('chain-account').textContent !== '…')
+    for (let i = 0; i < 50 && (await msg(a, { kind: 'chainAccount', network: 'dev' })).result?.permission !== permission; i++) await new Promise((r) => setTimeout(r, 100))
+  }
+  await use('owner')
+  const job = run(true, '1.0000 PQT'), sign = await A.answer(), r = await job
+  check('with owner chosen, a site gets a session as @owner and the node takes it', r.who === `${account.K1}@owner` && sign.body.includes(`as ${account.K1}@owner`) && (await balance(account.K1)) === 96.5, r.error ?? r.who)
+  await settled(a)
+  const s = await send(a, to, '1')
+  check('and so does Send', s.result.startsWith('Sent') && (await balance(account.K1)) === 95.5, s.error)
+  await use('active')
+  check('and back to active', (await t(a, 'chain-account')) === account.K1 && (await a.inputValue('#authority')) === `${account.K1}@active`)
+  await pick('My R1')
 }
 const no = run(true, '1.0000 PQT')
 await A.answer(false)

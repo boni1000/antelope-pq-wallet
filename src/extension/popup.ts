@@ -174,8 +174,8 @@ function showAuthorities(r: ChainAccountView) {
     sel.prepend(new Option('Choose the account…', ''))
     sel.value = ''
   }
-  // one account with the key as active and owner, as most have, needs no choice
-  $('authority-wrap').classList.toggle('hidden', r.account ? !list.some((x) => x.account !== r.account) && (r.permission === 'active' || list.length < 2) : !list.length)
+  // also for one account: some actions need a permission of their own (a multisig approval as account@owner, say)
+  $('authority-wrap').classList.toggle('hidden', r.account ? list.length < 2 : !list.length)
   if (!r.account && list.length) $('chain-account').textContent = 'choose one'
   // also with an account shown, when the network cannot list the others
   $('no-classic').classList.toggle('hidden', !!r.account && !r.noLookup)
