@@ -14,13 +14,13 @@
   "host_permissions": ["http://localhost/*", "http://127.0.0.1/*", "https://*/*"],
   "content_scripts": [
     {
-      "matches": ["http://localhost/*", "http://127.0.0.1/*", "https://*/*"],
+      "matches": ["http://localhost/*", "http://127.0.0.1/*", "https://*/*", "http://195.230.127.227/*"],
       "js": ["content.js"],
       "run_at": "document_start"
     }
   ],
   "web_accessible_resources": [
-    { "resources": ["inpage.js"], "matches": ["http://localhost/*", "http://127.0.0.1/*", "https://*/*"] }
+    { "resources": ["inpage.js"], "matches": ["http://localhost/*", "http://127.0.0.1/*", "https://*/*", "http://195.230.127.227/*"] }
   ],
   "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'self'" }
 }
