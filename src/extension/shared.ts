@@ -32,6 +32,8 @@ export interface Network {
   /** pqauth contract and the permission it is given. */
   contract: string
   permission: string
+  /** The chain has the key types EM (Ethereum) and ED (ed25519) */
+  emEd?: boolean
 }
 
 /**
@@ -49,6 +51,7 @@ const LOCAL_NETWORKS: Network[] = [
     faucet: 'http://localhost:28952/faucet',
     contract: 'pqauth',
     permission: 'pq',
+    emEd: true,
   },
   {
     id: 'alcor-testnet',
@@ -58,6 +61,7 @@ const LOCAL_NETWORKS: Network[] = [
     faucet: 'http://localhost:28960',
     contract: 'tvpqauth1111',
     permission: 'pq',
+    emEd: true,
   },
   {
     id: 'scpdx',
@@ -93,6 +97,7 @@ const PUBLIC_NETWORKS: Network[] = [
     invite: true,
     contract: 'tvpqauth1111',
     permission: 'pq',
+    emEd: true,
   },
 ]
 
@@ -103,30 +108,58 @@ export const NETWORKS: Network[] =
   typeof __RELEASE__ !== 'undefined' && __RELEASE__ ? PUBLIC_NETWORKS.filter((n) => __RELEASE_NETWORKS__.includes(n.id)) : LOCAL_NETWORKS
 
 /** Methods a page may call: provider.request({ method, params }). */
-export type RpcMethod = 'pq_requestAccounts' | 'pq_accounts' | 'pq_signActions'
+export type RpcMethod = 'pq_requestAccounts' | 'pq_accounts' | 'pq_signActions' | 'antelope_requestAccounts' | 'antelope_accounts' | 'antelope_signTransaction'
 
 /** Told to every page when the answer of pq_accounts may have changed; the page script asks again and tells the dApp. */
 export const ACCOUNTS_CHANGED = 'accountsChanged'
 
 export interface WalletAccount {
-  /** Hex of the public key: 1,952 bytes for ML-DSA-65, 1,312 for ML-DSA-44, 897 for Falcon-512, 1,793 for Falcon-1024. */
+  /** pq: acts through pqauth. classic: an ordinary key in the account's own permissions, imported. */
+  type: 'pq' | 'classic'
+  /**
+   * pq: hex, 1,952 bytes for ML-DSA-65, 1,312 for ML-DSA-44, 897 for Falcon-512, 1,793 for Falcon-1024.
+   * classic: as the chain writes it, PUB_K1_…
+   */
   publicKey: string
-  /** pqauth scheme: 1 ML-DSA-44, 3 ML-DSA-65, 4 Falcon-512, 5 Falcon-1024 */
-  scheme: 1 | 3 | 4 | 5
-  /** Key type, by the number in its name */
-  level: 44 | 65 | 512 | 1024
-  /** "ML-DSA-65", "Falcon-512", … */
+  /** pqauth scheme: 1 ML-DSA-44, 3 ML-DSA-65, 4 Falcon-512, 5 Falcon-1024; 0 for a classic key */
+  scheme: 0 | 1 | 3 | 4 | 5
+  /** Key type: the number in its name, or the Antelope type of a classic key */
+  level: 44 | 65 | 512 | 1024 | 'K1' | 'R1' | 'EM' | 'ED'
+  /** "ML-DSA-65", "Falcon-512", "K1", … */
   keyName: string
-  /** The K1 public key for the optional hybrid (PUB_K1_…), from the same recovery phrase */
+  /** The K1 public key for the optional hybrid (PUB_K1_…); empty for a classic key */
   hybridKey: string
   fingerprint: string
 }
 
+/** An account's permission that a key can act for alone. */
+export interface Authority {
+  account: string
+  permission: string
+}
+
+/** What antelope_requestAccounts and antelope_accounts answer: also which account a classic key acts for there. */
+export interface SiteAccount extends WalletAccount {
+  authority?: Authority
+}
+
 /** A wallet account as the wallet's own pages see it: also its place in the recovery phrase and its name. */
 export interface AccountView extends WalletAccount {
-  /** Account number in the recovery phrase's key sequence, from 0 */
+  /** Account number in the recovery phrase's key sequence, from 0; from 1000 for imported accounts */
   index: number
   name: string
+  /** A K1 public key in the older form, EOS… */
+  legacyKey?: string
+  /** Has its own private key, which the recovery phrase does not give */
+  imported: boolean
+}
+
+/** What Export shows for one account. */
+export interface ExportedKey {
+  label: string
+  value: string
+  /** Part of what Import takes back; the others are the same key in another form */
+  main: boolean
 }
 
 /** A site and the wallet accounts (by index) it may see and ask to sign with. */
@@ -146,6 +179,8 @@ export interface WalletState {
   sites: SiteView[]
   networks: Network[]
   touchId: BioStatus
+  /** Safari: what is wrong with the app's copy of the vault, if anything */
+  copyProblem?: string
 }
 
 /** A transfer the wallet sent itself, kept for the popup's activity list. */
@@ -179,6 +214,8 @@ export interface ApprovalView {
   text?: string
   /** The account uses the hybrid: the K1 key signs as well */
   hybrid?: boolean
+  /** sign: an ordinary transaction, signed with a classic key */
+  transaction?: boolean
   /** Touch ID can unlock the wallet */
   touchId?: boolean
   /** ... through a passkey in this page (Chrome, Edge), not through the Safari app */
@@ -204,6 +241,13 @@ export interface ChainAccountView {
   core?: string
   /** Why the balances could not be read, if they could not */
   balanceError?: string
+  /** Classic key: the permission it acts with, and every permission it controls alone on this network */
+  permission?: string
+  authorities?: Authority[]
+  /** Classic key: this network cannot find accounts by key, so the user has to name the account */
+  noLookup?: boolean
+  /** Classic key: the account chosen before, which no longer has this key in that permission */
+  lost?: Authority
 }
 
 export const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')

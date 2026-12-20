@@ -30,6 +30,13 @@ USE IT
 - On a site that supports this wallet, choose "Antelope PQ Wallet" when you log in. The wallet shows you every action
   before it signs. Sites that offer only Anchor do not work with it yet.
 
+IMPORT AND EXPORT ACCOUNTS
+- An account you already have: press the account name at the top, then "Import a private key". K1 keys (5... or PVT_K1_...)
+  and post-quantum keys work. Your 24 words do not bring an imported account back.
+- The private key of an account: "Details", then "Show the private key". Whoever has it has the account.
+- Everything at once: "Settings", then "Make a backup". Keep the file; "Restore from a backup" in a new wallet reads it
+  with the same password.
+
 UPDATE
 1. Unzip the new version over the old folder, or into a new one.
 2. On the extensions page, press the reload arrow on the wallet. If you used a new folder, remove nothing first:

@@ -29,11 +29,28 @@ import {
   verifyHybrid,
   verifyText,
   PQ_SIGNING_PREFIX,
+  backupText,
+  classicKeyFromBytes,
+  classicOtherForm,
+  classicPublicKey,
+  classicSign,
+  classicVerify,
+  IMPORTED_FROM,
+  KEY_LEVELS,
+  keyName,
+  keysFromMaterial,
+  parsePrivateKey,
+  pqKeyText,
+  readBackup,
+  type ImportedKey,
+  type KeyLevel,
+  type KeyTypeId,
   type PqPayload,
+  type VaultAccount,
 } from '../src/core/index.js'
 import { hkdf } from '@noble/hashes/hkdf.js'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { utf8ToBytes } from '@noble/hashes/utils.js'
+import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js'
 import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js'
 
 declare const process: { exit(code: number): never }
@@ -161,6 +178,72 @@ check('hybrid K1 key of a browser seed differs from its account keys', String(hy
 const hs = signHybrid(h0, text)
 check('hybrid K1 signature verifies over the same text', verifyHybrid(hs, text, h0.toPublic()))
 check('hybrid K1 signature does not verify on another text or key', !verifyHybrid(hs, text44, h0.toPublic()) && !verifyHybrid(hs, text, accountHybridKey(seed, 1).toPublic()))
+
+// ---------- private keys of other accounts: import and export ----------
+{
+  const digest = sha256(utf8ToBytes('a transaction'))
+  const wif = '5KQwrPbwdL6PhXujxW37FSSQZ1JiwsST4cqQzDeyXtP79zkvFD3' // the well-known development key of every Antelope chain
+  const devPub = 'PUB_K1_6MRyAjQq8ud7hVNYcfnVPJqcVpscN5So8BhtHuGYqET5BoDq63'
+  const refused = async (text: string, want: string, type?: KeyTypeId) => throws(() => parsePrivateKey(text, type), want)
+  const keyText = (p: { level: KeyTypeId; imported: ImportedKey }) => (p.imported.type === 'pq' ? pqKeyText(p.level as KeyLevel, p.imported.key) : p.imported.key)
+
+  const k1a = parsePrivateKey(wif)
+  check('import: the old form of a K1 key (5…) gives its public key', k1a.level === 'K1' && k1a.imported.type === 'classic' && classicPublicKey(k1a.imported.key) === devPub, classicPublicKey(k1a.imported.key))
+  check('import: cleos output and the new form give the same key', [`Private key: ${wif}\nPublic key: EOS6MRyAjQq8ud7hVNYcfnVPJqcVpscN5So8BhtHuGYqET5GDW5CV\n`, k1a.imported.key, `  ${k1a.imported.key}\n`].every((t) => parsePrivateKey(t).imported.key === k1a.imported.key))
+  check('export: a K1 key also in the old form', classicOtherForm(k1a.imported.key)?.value === wif)
+  check('import: a K1 key with a typing error is refused', await refused(wif.replace('5KQ', '5KR'), '') && await refused(k1a.imported.key.slice(0, -1) + (k1a.imported.key.endsWith('1') ? '2' : '1'), ''))
+
+  // MetaMask's test vector: hardhat's first account
+  const hh = 'ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80'
+  const em = parsePrivateKey(hh, 'EM')
+  check('import: an Ethereum key gives its known public key', classicPublicKey(em.imported.key) === 'PUB_EM_048318535b54105d4a7aae60c08fc45f9687181b4fdfc625bd1a753fa7397fed753547f11ca8696646f2f3acb08e31016afac23e630c5d11f59f61fef57b0d2aa5', classicPublicKey(em.imported.key).slice(0, 20))
+  // RFC 8032, test 1
+  const ed = parsePrivateKey('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60', 'ED')
+  check('import: an ed25519 seed gives its known public key (RFC 8032)', classicPublicKey(ed.imported.key) === 'PUB_ED_FVen3X669xLzsi6N2V91DoiyzHzg1uAgqiT8jZ9nS96Z', classicPublicKey(ed.imported.key))
+  const phantom = ed.imported.key.slice('PVT_ED_'.length)
+  check('import: an ED key as Phantom exports it is recognised, one with a typing error is not', parsePrivateKey(phantom).imported.key === ed.imported.key && await refused((phantom[0] === '2' ? '3' : '2') + phantom.slice(1), ''))
+  const r1 = parsePrivateKey('11'.repeat(32), 'R1')
+  for (const [name, p] of [['K1', k1a], ['R1', r1], ['EM', em], ['ED', ed]] as const) {
+    const pub = classicPublicKey(p.imported.key), sig = classicSign(p.imported.key, digest)
+    check(`${name}: exported and imported again; its signature verifies, not on another digest or key`,
+      p.level === name && keyText(parsePrivateKey(keyText(p))) === keyText(p) && sig.startsWith(`SIG_${name}_`) && classicVerify(pub, digest, sig) &&
+      !classicVerify(pub, sha256(digest), sig) && !classicVerify(classicPublicKey(classicKeyFromBytes(name, new Uint8Array(32).fill(7))), digest, sig), sig.slice(0, 16))
+  }
+
+  // post-quantum keys: from the phrase to text and back, by seed and by whole secret key
+  for (const level of KEY_LEVELS) {
+    const own = accountKeys(seed, 1, level)
+    const line = pqKeyText(level, bytesToHex(accountSeed(seed, 1, level)))
+    const back = parsePrivateKey(line)
+    const same = (p: { level: KeyTypeId; imported: ImportedKey }) => p.level === level && keyFingerprint(keysFromMaterial(hexToBytes(p.imported.key), level).publicKey) === keyFingerprint(own.publicKey)
+    const whole = parsePrivateKey(bytesToHex(own.secretKey))
+    const broken = own.secretKey.slice()
+    broken[200] ^= 1
+    check(`${keyName(level)}: an exported account key imports as the same key; its secret key too`, same(back) && same(whole) && same(parsePrivateKey(pqKeyText(level, whole.imported.key))) &&
+      same(parsePrivateKey(JSON.stringify({ seed: bytesToHex(accountSeed(seed, 1, level)) }), level)), line.slice(0, 20))
+    check(`${keyName(level)}: one wrong digit, a cut line and a broken secret key are refused`,
+      await refused(line.replace(/:([0-9a-f])(?=[0-9a-f]{20})/, (_, c) => ':' + (c === '0' ? '1' : '0')), 'typing error') && await refused(line.slice(0, -12), 'not complete') && await refused(bytesToHex(broken), 'not a working'))
+  }
+  const pqLine = pqKeyText(65, bytesToHex(accountSeed(seed, 1, 65))), k1Line = String(accountHybridKey(seed, 1))
+  const pair = parsePrivateKey(`${pqLine}\n${k1Line}\n`), turned = parsePrivateKey(`${k1Line} ${pqLine}`)
+  check('a post-quantum key with its K1 key is one account with the hybrid key, in either order', [pair, turned].every((p) => p.level === 65 && p.imported.type === 'pq' && p.imported.k1 === k1Line))
+  check('hex that could be several key types needs the type', await refused('11'.repeat(32), 'choose the key type') && await refused('11'.repeat(48), 'Falcon-512 or Falcon-1024') && await refused('11'.repeat(48), '64 hex digits', 65))
+  check('another type than the one chosen is refused', await refused(wif, 'This is a K1 key, not ML-DSA-65', 65) && await refused(pqLine, 'not K1', 'K1'))
+  check('no key, a public key, a phrase, two keys: refused with a reason', await refused('  ', 'Paste') && await refused(devPub, 'public key') && await refused(m, 'recovery phrase') && await refused(`${wif} ${ed.imported.key}`, 'one account at a time') && await refused('hello', 'not a private key'))
+
+  // the vault
+  const list: VaultAccount[] = [...accountsOf(three), { index: IMPORTED_FROM, name: 'Old K1', ...k1a }, { index: IMPORTED_FROM + 1, name: 'Falcon', ...parsePrivateKey(pqKeyText(512, bytesToHex(accountSeed(seed, 5, 512)))) }]
+  const contents = withAccounts(three, list, IMPORTED_FROM)
+  const sealed = await sealVault(contents, 'correct horse 1')
+  const read = await openVault(sealed, 'correct horse 1')
+  check('vault: imported accounts come back with their keys, types and names', JSON.stringify(accountsOf(read)) === JSON.stringify(list) && selectedOf(read) === IMPORTED_FROM)
+  check('vault: the sealed bytes show no key', !JSON.stringify(sealed).includes(k1a.imported.key.slice(7)))
+  check('vault: an imported number without its key is left out', accountsOf({ ...read, imported: {} }).length === accountsOf(three).length)
+  const b = backupText(sealed)
+  check('backup: opens with the password and holds every account', JSON.stringify(accountsOf(await openVault(readBackup(b), 'correct horse 1'))) === JSON.stringify(list) && await throws(() => openVault(readBackup(b), 'wrong password'), 'Wrong password'))
+  check('backup: other files and unknown parameters are refused', await throws(() => readBackup('{"a":1}'), 'not a backup') && await throws(() => readBackup(b.slice(0, -9)), 'not complete') &&
+    await throws(() => readBackup(b.replace('"N":32768', '"N":1073741824')), 'Unknown vault format'))
+}
 
 // payload checks
 check('bad chain id refused', await throws(() => checkPayload({ ...payload, chainId: 'xyz' }), 'bad chain id'))

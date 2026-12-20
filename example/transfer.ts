@@ -48,7 +48,7 @@ async function setUp(c: ChainConfig): Promise<Ready> {
     appName: `pqtransfer-${c.id}`,
     chains: [{ id: info.chain_id, url: c.api }],
     ui: new WebRenderer(),
-    walletPlugins: [new WalletPluginPqExtension({ relayer: c.relayer, contract: c.contract })],
+    walletPlugins: [new WalletPluginPqExtension({ relayer: c.relayer, contract: c.contract, classic: true })],
   }, {
     // each chain's own saved session: with one shared store, the SCPDx kit tried to restore the Alcor session and failed
     storage: new BrowserLocalStorage(`pqtransfer-${c.id}`),

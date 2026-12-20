@@ -14,7 +14,8 @@
 
   <section id="view-new" class="card hidden">
     <p>Post-quantum (ML-DSA, Falcon) keys for Antelope accounts, used through the <span class="mono">pqauth</span> contract.</p>
-    <div class="row"><button id="btn-create">Create a wallet</button><button id="btn-restore" class="alt">Restore from phrase</button></div>
+    <div class="row"><button id="btn-create">Create a wallet</button><button id="btn-restore" class="alt">Restore from phrase</button><button id="btn-restore-backup" class="alt">Restore from a backup</button></div>
+    <p class="muted">To import a private key, create or restore a wallet first; the key is then added to it.</p>
   </section>
 
   <section id="view-create" class="card hidden">
@@ -34,6 +35,15 @@
     <label>Repeat the password<input type="password" id="rpw2" autocomplete="new-password"></label>
     <div class="row"><button id="btn-restore-confirm">Restore</button><button id="btn-restore-back" class="alt">Back</button></div>
     <p class="muted">The wallet looks for the accounts of this phrase on its networks. That can take a few seconds.</p>
+  </section>
+
+  <section id="view-backup" class="card hidden">
+    <h2>Restore from a backup</h2>
+    <label>Backup file<input type="file" id="backup-file" accept=".json,application/json"></label>
+    <label>or paste its text<textarea id="backup-text" class="mono" autocomplete="off" spellcheck="false"></textarea></label>
+    <label>Password of the backup<input type="password" id="backup-pw" autocomplete="current-password"></label>
+    <div class="row"><button id="btn-backup-confirm">Restore</button><button id="btn-backup-back" class="alt">Back</button></div>
+    <p class="muted">Brings back every account with its name, imported ones too. The backup's password becomes this wallet's password.</p>
   </section>
 
   <section id="view-locked" class="card hidden">
@@ -77,6 +87,12 @@
         <button id="btn-send">Send</button>
         <button id="btn-receive" class="alt">Receive</button>
       </div>
+      <label id="authority-wrap" class="hidden">This key can act for<select id="authority"></select></label>
+      <div id="no-classic" class="stack hidden">
+        <p id="no-classic-note" class="muted"></p>
+        <label>Account name<input id="classic-account" class="mono" maxlength="13" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+        <div class="row"><button id="btn-classic-account" class="alt">Use this account</button></div>
+      </div>
       <div id="no-account" class="stack hidden">
         <div id="faucet-wrap" class="stack">
           <label>Account name (12 characters: a–z, 1–5; empty for a random one)
@@ -112,6 +128,11 @@
       <p class="muted">A new account is the next key of your recovery phrase, so the same 24 words restore it. It is on no network at first: create it on each network where you want to use it.</p>
     </div>
     <div class="card">
+      <h2>Import an account</h2>
+      <p class="muted">Adds an account you already have, with its private key.</p>
+      <div class="row"><button id="btn-import-open" class="alt">Import a private key</button></div>
+    </div>
+    <div class="card">
       <h2>Accounts made elsewhere</h2>
       <p class="muted">Looks on the networks for accounts of your recovery phrase that are not in this list, and for a key type changed in another browser.</p>
       <div class="row"><button id="btn-find-accounts" class="alt">Look for accounts</button></div>
@@ -119,7 +140,20 @@
     </div>
   </section>
 
-  <!-- One account: name, key, hybrid, key type -->
+  <!-- Import a private key -->
+  <section id="view-import" class="stack hidden">
+    <div class="row subhead"><button class="alt small back" data-back>‹ Back</button><h2>Import a private key</h2></div>
+    <div class="card">
+      <label>Private key<textarea id="import-key" class="secret" autocomplete="off" spellcheck="false" autocapitalize="off"></textarea></label>
+      <label>Key type<select id="import-type"><option value="">Recognise it</option></select></label>
+      <label>Name<input id="import-name" maxlength="32" autocomplete="off" placeholder="Imported 1"></label>
+      <div class="row"><button id="btn-import">Import</button></div>
+      <p class="muted">K1 (5… or PVT_K1_…), R1, EM (Ethereum), ED (ed25519), and post-quantum keys: ML-DSA-44, ML-DSA-65, Falcon-512, Falcon-1024. For bare hex, choose the type. For a post-quantum account with the K1 hybrid, paste both lines that Export shows.</p>
+      <div class="warn">Your 24 words do not restore an imported account. Keep its private key, or make a backup of the wallet in Settings.</div>
+    </div>
+  </section>
+
+  <!-- One account: name, key, export, hybrid, key type -->
   <section id="view-account" class="stack hidden">
     <div class="row subhead"><button class="alt small back" data-back>‹ Back</button><h2>Account details</h2></div>
     <div class="card">
@@ -129,16 +163,33 @@
     <div class="card">
       <h2>Key</h2>
       <p><span id="keyname">ML-DSA-65</span> · <span id="fingerprint" class="mono"></span></p>
-      <p class="muted">Key number <span id="key-index"></span> of the recovery phrase</p>
+      <p id="key-origin" class="muted"></p>
+      <div id="key-texts" class="stack hidden">
+        <pre id="key-text"></pre>
+        <p id="key-other" class="muted hidden">The same key in the newer form: <span id="key-text-new" class="mono"></span></p>
+      </div>
       <div class="row"><button id="btn-copy" class="alt">Copy public key</button><span id="copied" class="muted"></span></div>
     </div>
     <div class="card">
+      <h2>Export the private key</h2>
+      <div id="export-ask" class="stack">
+        <label>Wallet password<input type="password" id="export-pw" autocomplete="current-password"></label>
+        <div class="row"><button id="btn-export" class="alt">Show the private key</button></div>
+      </div>
+      <div id="export-shown" class="stack hidden">
+        <div class="warn">Anyone who sees this key can take the account. Never type it into a site, and clear the clipboard after copying.</div>
+        <div id="export-keys" class="stack"></div>
+        <div class="row"><button id="btn-export-copy">Copy</button><button id="btn-export-hide" class="alt">Hide</button><span id="export-copied" class="muted"></span></div>
+        <p id="export-note" class="muted"></p>
+      </div>
+    </div>
+    <div id="hybrid-card" class="card">
       <h2>Hybrid with K1</h2>
       <p>Status on <span id="hybrid-network"></span>: <span id="hybrid-status" class="mono">…</span></p>
       <div class="row"><button id="btn-hybrid" class="alt" disabled>Turn on</button></div>
-      <p class="muted">With the hybrid on, every action needs this account's post-quantum signature and its K1 signature, so it stays safe while either one holds. Both keys come from your recovery phrase.</p>
+      <p class="muted">With the hybrid on, every action needs this account's post-quantum signature and its K1 signature, so it stays safe while either one holds. <span id="hybrid-origin"></span></p>
     </div>
-    <div class="card">
+    <div id="keytype-card" class="card">
       <h2>Key type</h2>
       <label>Switch to<select id="keytype"></select></label>
       <label>Wallet password<input type="password" id="keytype-pw" autocomplete="current-password"></label>
@@ -148,7 +199,7 @@
     </div>
     <div class="card">
       <h2>Remove from the list</h2>
-      <p class="muted">The account's keys stay in your recovery phrase, and its chain accounts stay on chain. "Add account" brings it back.</p>
+      <p id="remove-note" class="muted"></p>
       <div class="row"><button id="btn-remove-account" class="danger">Remove this account</button></div>
     </div>
   </section>
@@ -171,7 +222,7 @@
       <p>to <strong id="review-to" class="mono"></strong></p>
       <p class="muted">from <span id="review-from" class="mono"></span> on <span id="review-network"></span></p>
       <p id="review-memo" class="muted"></p>
-      <p class="muted">Signed with this account's post-quantum key and sent through the network's relayer. A transfer cannot be taken back.</p>
+      <p id="review-how" class="muted"></p>
       <div class="row"><button id="btn-send-confirm">Send</button><button id="btn-send-edit" class="alt">Change</button></div>
     </div>
     <p id="send-result" class="muted"></p>
@@ -213,6 +264,19 @@
         <div class="warn">Anyone who sees these words can take every account of this wallet. Never type them into a site.</div>
         <div id="phrase-words" class="words"></div>
         <div class="row"><button id="btn-phrase-hide" class="alt">Hide</button></div>
+      </div>
+      <p id="phrase-imported" class="muted hidden"></p>
+    </div>
+    <div class="card">
+      <h2>Backup of the whole wallet</h2>
+      <p class="muted">Every account with its name, imported ones too, encrypted with your wallet password. Whoever has the backup can try passwords on it, so use a long one. "Restore from a backup" in a new wallet reads it.</p>
+      <div id="backup-ask" class="stack">
+        <label>Wallet password<input type="password" id="backup-make-pw" autocomplete="current-password"></label>
+        <div class="row"><button id="btn-backup" class="alt">Make a backup</button></div>
+      </div>
+      <div id="backup-shown" class="stack hidden">
+        <textarea id="backup-out" class="mono" readonly aria-label="Backup"></textarea>
+        <div class="row"><button id="btn-backup-save">Save as a file</button><button id="btn-backup-copy" class="alt">Copy</button><span id="backup-copied" class="muted"></span></div>
       </div>
     </div>
   </section>

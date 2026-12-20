@@ -3,6 +3,10 @@
 //   provider.request({ method: 'pq_accounts' })                   -> same, or [] if not connected or locked
 //   provider.request({ method: 'pq_signActions', params: [payload] }) -> { signature, publicKey } (hex)
 //   provider.on('accountsChanged', (accounts) => …)                -> what pq_accounts answers now; removeListener to stop
+//   provider.request({ method: 'antelope_requestAccounts', params: [{ chainId }] }) and 'antelope_accounts': the same, with
+//     accounts that have an ordinary key as well (type 'classic', publicKey 'PUB_K1_…', authority { account, permission })
+//   provider.request({ method: 'antelope_signTransaction', params: [{ chainId, transaction, publicKey }] })
+//     -> { signature, publicKey }: an ordinary transaction (packed, hex) signed with a classic key
 // A wallet has several accounts; a site gets the ones the user connected to it, the one the wallet shows first.
 // The payload is what pqauth signs over: chain id, contract, account, nonce, expiration, actions (data as hex).
 import { ACCOUNTS_CHANGED, FROM_CONTENT, FROM_PAGE, WALLET_INFO } from './shared.js'
@@ -19,13 +23,15 @@ const waiting = new Map<string, { resolve: (v: unknown) => void; reject: (e: Err
 type Listener = (accounts: unknown) => void
 const listeners = new Set<Listener>()
 let lastAccounts: string | undefined
+/** How this page asks for its accounts: pq_accounts, or antelope_accounts with its parameters. */
+let ask: { method: string; params?: unknown[] } = { method: 'pq_accounts' }
 
-/** Asks pq_accounts again and tells the listeners, if the answer is another one than they were told last. */
+/** Asks for the accounts again and tells the listeners, if the answer is another one than they were told last. */
 async function tellAccounts() {
   if (!listeners.size) return
   try {
     const before = lastAccounts
-    const accounts = await provider.request({ method: 'pq_accounts' }) // its answer becomes lastAccounts (below)
+    const accounts = await provider.request(ask) // its answer becomes lastAccounts (below)
     if (JSON.stringify(accounts) === before) return
     for (const l of [...listeners]) {
       try {
@@ -49,7 +55,7 @@ window.addEventListener('message', (event) => {
   waiting.delete(msg.id)
   if (msg.error) return w.reject(new Error(msg.error))
   // what the page was told last, so that an event is passed on only when the accounts really changed
-  if (w.method === 'pq_accounts' || w.method === 'pq_requestAccounts') lastAccounts = JSON.stringify(msg.result)
+  if (/_(accounts|requestAccounts)$/.test(w.method)) lastAccounts = JSON.stringify(msg.result)
   w.resolve(msg.result)
 })
 
@@ -64,6 +70,7 @@ const provider = Object.freeze({
     return provider
   },
   request({ method, params }: { method: string; params?: unknown[] }): Promise<unknown> {
+    if (/_(accounts|requestAccounts)$/.test(method)) ask = { method: method.replace('requestAccounts', 'accounts'), params }
     return new Promise((resolve, reject) => {
       const id = uuid()
       waiting.set(id, { resolve, reject, method })

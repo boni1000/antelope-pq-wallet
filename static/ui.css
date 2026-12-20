@@ -27,6 +27,8 @@ button.danger { border-color: var(--bad); background: transparent; color: var(--
 button:disabled { opacity: .5; cursor: default; }
 input, textarea, select { font: inherit; font-size: 14px; width: 100%; padding: 7px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
 textarea { min-height: 84px; resize: vertical; }
+textarea.secret { -webkit-text-security: disc; min-height: 60px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+textarea.secret:focus { -webkit-text-security: none; }
 label { display: grid; gap: 4px; font-size: 13px; }
 label.check { display: flex; gap: 8px; align-items: flex-start; }
 label.check input { width: auto; margin-top: 2px; }

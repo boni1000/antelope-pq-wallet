@@ -48,21 +48,23 @@ async function load() {
     $('btn-approve').textContent = 'Connect'
     $('btn-approve-touchid').textContent = `Connect with ${bio}`
   } else {
-    $('title').textContent = 'Sign these actions?'
+    $('title').textContent = v.transaction ? 'Sign this transaction?' : 'Sign these actions?'
     const head = el('div', undefined, 'card')
-    head.append(el('p', `Account ${v.account}`, 'mono'), el('p', `${v.network} · nonce ${v.nonce} · valid until ${v.expiration} UTC`, 'muted'))
+    if (v.transaction) head.append(el('p', `${v.network} · valid until ${v.expiration} UTC`, 'muted'))
+    else head.append(el('p', `Account ${v.account}`, 'mono'), el('p', `${v.network} · nonce ${v.nonce} · valid until ${v.expiration} UTC`, 'muted'))
     if (v.walletAccount) head.append(el('p', `Signed by ${v.walletAccount}${v.fingerprint ? ` · key ${v.fingerprint}` : ''}`, 'muted'))
     body.append(head)
     for (const a of v.actions ?? []) {
       const card = el('div', undefined, 'card')
       card.append(el('p', `${a.contract} :: ${a.action}`, 'action-title'), el('p', `as ${a.authorization}`, 'muted'))
-      if (a.error) card.append(el('p', a.error, 'warn'), el('pre', a.raw))
-      else card.append(el('pre', JSON.stringify(a.decoded, null, 2)))
+      if (a.error) card.append(el('p', a.error, 'warn'))
+      if (a.decoded !== undefined) card.append(el('pre', JSON.stringify(a.decoded, null, 2)))
+      if (a.raw !== undefined) card.append(el('pre', a.raw))
       body.append(card)
     }
     if (v.hybrid) body.append(el('p', 'Hybrid: signed with your post-quantum key and your K1 key', 'muted'))
     const t = el('details')
-    t.append(el('summary', 'Exact text that will be signed'), el('pre', v.text))
+    t.append(el('summary', v.transaction ? 'Transaction digest that will be signed' : 'Exact text that will be signed'), el('pre', v.text))
     body.append(t)
     $('btn-approve').textContent = 'Sign'
     $('btn-approve-touchid').textContent = `Sign with ${bio}`

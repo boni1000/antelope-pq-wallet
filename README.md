@@ -28,7 +28,7 @@ When a chain adds ML-DSA as a native key type, the same keys can sign transactio
 
 ## How the wallet works
 
-- **Keys.** A 24-word BIP-39 recovery phrase is turned into account keys: account *i* gets an ML-DSA-65 key from the 32-byte seed HKDF-SHA256(BIP-39 seed, "antelope-pq-wallet", "ml-dsa-65/*i*"). The phrase alone restores every account.
+- **Keys.** A 24-word BIP-39 recovery phrase is turned into account keys: account *i* gets an ML-DSA-65 key from the 32-byte seed HKDF-SHA256(BIP-39 seed, "antelope-pq-wallet", "ml-dsa-65/*i*"). The phrase alone restores every account made from it (not imported ones, see below).
 - **Several accounts.** One wallet holds many accounts, as MetaMask does. The popup's account button opens the list:
   - **Add account** takes the next key of the phrase (the lowest account number not in the list) and selects it. It needs no password.
   - Each account has a name, which you can change under **Details**, and its own key type and K1 hybrid setting.
@@ -39,12 +39,20 @@ When a chain adds ML-DSA as a native key type, the same keys can sign transactio
   - Restoring a phrase looks for its accounts: account 0, then each next number while its key has a chain account on a network the wallet reaches. Names are kept only in the wallet, so restored accounts are called "Account 1", "Account 2".
   - **Look for accounts** in the account list runs that search again: for accounts made in another browser, and after a restore during which a network did not answer (the wallet says so when that happens).
   - The list (numbers, names, key types, the selected one) is inside the encrypted vault. While the wallet is unlocked it keeps the vault's AES key in memory next to the seed, so that it can seal the vault again when the list changes.
+- **Importing an account.** Account list → **Import a private key** adds an account you already have. It gets a key of its own in the encrypted vault; **the 24 words do not restore it**, so keep its key or make a backup. Version 0.2.1 and older drop imported accounts from the vault, so do not go back to one.
+  - *Ordinary keys* sign the transaction themselves; the account pays its own CPU and NET, and `pqauth` and the relayer have no part in it. K1 (`5…` or `PVT_K1_…`) and R1 work on every Antelope chain; EM (an Ethereum key, as MetaMask exports it) and ED (ed25519, as Phantom exports it) only on chains that have those key types, as the Alcor testnet does.
+  - *Post-quantum keys* (ML-DSA-44, ML-DSA-65, Falcon-512, Falcon-1024) act through `pqauth` like the wallet's own. For an account with the K1 hybrid, paste both lines that Export shows. An imported account keeps its key type. Stateful HSS / LMS keys and the QRL wallet's ML-DSA-87 keys cannot be imported.
+  - Bare hex works too: a whole post-quantum secret key is recognised by its length; for a 32- or 48-byte seed, choose the key type.
+  - The wallet finds the account of an ordinary key with the node's `get_accounts_by_authorizers`, and asks you to choose if the key is in several. It then stays with that account and never changes it by itself: anyone can create an account with your public key in it and keep the owner permission. A node without it (antelope-rust has none today) makes the wallet ask for the account name, which it checks against the account's permissions.
+- **Exporting.** **Details → Export the private key** shows one account's key after the wallet password. Antelope has no text form for post-quantum private keys, so the wallet writes `pqkey:<type>:<hex>:<check>`: the hex is the key's seed (as in FIPS 204 for ML-DSA, 48 bytes for Falcon), the check is the first 4 bytes of SHA-256 of everything before it. The second line is the account's K1 key, needed while the hybrid is on.
+- **Backup.** **Settings → Backup of the whole wallet** gives the sealed vault as a file or text: every account with its name, imported ones too, still encrypted with the wallet password. **Restore from a backup** reads it in a browser that has no wallet yet.
 - **Creating a chain account.** An account without a chain account shows **Create the account**, with a name of your choice (12 characters, a–z and 1–5) or a random one. The network's account service makes it and pays for it: the faucet on the dev chain, the relayer on the Alcor testnet and SCPDx (see Networks). The new account has no classical key: its owner, active and `pq` permissions are all held by `pqauth@eosio.code`, so only the wallet's post-quantum key can act for it, and only for the actions the service linked. Its permissions cannot be changed later.
 - **Send and Receive.** **Send** makes an `eosio.token::transfer` from the selected account: recipient, token, amount and memo, then a review step. The wallet signs it with the account's key (and K1 while the hybrid is on) and hands it to the network's relayer; the account's `pq` permission must be linked to `eosio.token::transfer`. What the wallet sent is listed under **Sent from here** (kept in this browser only). **Receive** shows the chain account's name to copy.
 - **Sites.** A site is connected to accounts, not to the whole wallet:
   - `pq_requestAccounts` connects the account the wallet shows, after you approve it in the wallet's window, which names the account. A site that already has that account is not asked about again.
   - `pq_accounts` answers with the site's accounts, the selected one first. A site never sees an account's name or number.
   - `pq_signActions` is signed by the wallet account whose key the chain account registered, whichever account the wallet shows. That account must be connected to the site, and the approval window says which one signs. For an account the site does not have, the site gets the same refusal as for a key that is not the wallet's at all.
+  - `antelope_requestAccounts` and `antelope_accounts` (parameter `{ chainId }`) answer the same with imported ordinary accounts included: `type: 'classic'`, the public key and the `authority` it acts with on that chain. `antelope_signTransaction` (`{ chainId, transaction, publicKey }`, the transaction packed as hex) signs one, after the wallet has decoded and shown its actions. The `pq_*` methods never show such accounts, so sites made for post-quantum accounts are not surprised by one.
   - `provider.on('accountsChanged', listener)` tells a page when that answer changes: another account selected, the wallet locked or unlocked, the site disconnected.
   - **Settings → Connected sites** lists each site with its accounts.
 - **Key types.** The same phrase also gives ML-DSA-44 ("ml-dsa-44/*i*", 32 bytes), Falcon-512 ("falcon-512/*i*") and Falcon-1024 ("falcon-1024/*i*"; 48-byte seeds). The **Key type** card under an account's **Details** switches that account between them: it asks for the wallet password, registers the new key with `pqauth::regkey` on every network where the account has a chain account (signed with the key registered now, and with K1 while the hybrid is on; the hybrid stays as it is), then remembers the new type. Restoring from the phrase finds the account whatever type it was switched to. Falcon key generation takes about 0.1 s (512) and 0.3 s (1024) in the browser, so the wallet keeps derived keys in memory while unlocked.
@@ -81,6 +89,7 @@ When a chain adds ML-DSA as a native key type, the same keys can sign transactio
 npm install
 npm run build          # dist/extension: load it unpacked in Chrome, Edge or Brave (Developer mode)
 npm run test:core      # Node, no chain needed
+npm run test:worker    # Node: the background worker in a made-up browser (overlapping changes, locks, Safari's copy)
 npm run test:ui        # Playwright: the popup's balance (public Alcor API) and Touch ID through a passkey
                        # (Chromium's virtual authenticator); no dev chain needed
 ```
@@ -91,6 +100,7 @@ The end-to-end test and the example need a dev chain with `pqauth`, `pqecho`, th
 node example/serve.mjs   # http://localhost:28952
 npm run test:e2e         # Playwright opens Chromium with the extension
 npm run test:chain       # Node: each key level only with its own digest; the K1 hybrid
+npm run test:import      # Playwright: import, export and backup with every key type (needs NEWACCOUNT, see the file)
 ```
 
 ## Networks
@@ -128,6 +138,8 @@ new SessionKit({ …, walletPlugins: [new WalletPluginAnchor(), new WalletPlugin
 ```
 
 The session signs as `account@pq`, so every action the app uses must be linked to the account's `pq` permission (`LINKS` of the relayer for new accounts). A contract that also wants something from the account's *active* permission cannot get it from these accounts.
+
+With `classic: true` the plugin also accepts imported K1 and R1 accounts. They log in as `account@active` and sign ordinary transactions, so the app must not expect every session to be `account@pq`. WharfKit has no EM and ED signatures: those accounts can send from the wallet only.
 
 `example/transfer.html` sends tokens from such an account on either chain: run `node example/serve.mjs` and open `http://localhost:28952/transfer.html`. The SCPDx API goes through `serve.mjs`, because that endpoint sends its CORS header twice and browsers refuse it.
 

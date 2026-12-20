@@ -85,6 +85,22 @@ check('balance note names the source', (await popup.textContent('#balance-note')
 if (process.env.SHOT) await popup.screenshot({ path: process.env.SHOT, clip: { x: 0, y: 0, width: 392, height: 560 } })
 await ctx.unroute(`${ALCOR}/v1/chain/get_table_rows`)
 
+// ---------- 2b. an imported K1 key is shown as EOS… and PUB_K1_… ----------
+{
+  const { index } = state.account
+  const r = await msg(popup, { kind: 'importAccount', key: '5KQwrPbwdL6PhXujxW37FSSQZ1JiwsST4cqQzDeyXtP79zkvFD3' }) // the public development key
+  await popup.reload()
+  await popup.waitForSelector('#view-main:not(.hidden)')
+  await popup.click('#btn-account-details')
+  check('a K1 public key is shown as EOS… first, and in the newer form', (await popup.textContent('#key-text')) === 'EOS6MRyAjQq8ud7hVNYcfnVPJqcVpscN5So8BhtHuGYqET5GDW5CV' && (await popup.textContent('#key-text-new')) === 'PUB_K1_6MRyAjQq8ud7hVNYcfnVPJqcVpscN5So8BhtHuGYqET5BoDq63', r.error ?? '')
+  await msg(popup, { kind: 'removeAccount', index: r.result.account.index })
+  await msg(popup, { kind: 'selectAccount', index })
+  await popup.reload()
+  await popup.waitForSelector('#view-main:not(.hidden)')
+  await popup.click('#btn-account-details')
+  check('a post-quantum account shows no key text', await popup.isHidden('#key-texts'))
+}
+
 // ---------- 3. Touch ID through a passkey ----------
 await popup.reload()
 await popup.waitForSelector('#view-main:not(.hidden)')

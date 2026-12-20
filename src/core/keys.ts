@@ -27,7 +27,8 @@ export const KEY_LEVELS: readonly KeyLevel[] = [65, 44, 512, 1024]
 
 const ALG = { 44: ml_dsa44, 65: ml_dsa65, 512: falcon512padded, 1024: falcon1024padded } as const
 const PUBLIC_KEY_SIZE = { 44: 1312, 65: 1952, 512: 897, 1024: 1793 } as const
-const SEED_SIZE = { 44: 32, 65: 32, 512: 48, 1024: 48 } as const
+export const SEED_SIZE = { 44: 32, 65: 32, 512: 48, 1024: 48 } as const
+export const SECRET_KEY_SIZE = { 44: 2560, 65: 4032, 512: 1281, 1024: 2305 } as const
 const SCHEME = { 44: SCHEME_MLDSA44, 65: SCHEME_MLDSA65, 512: SCHEME_FALCON512, 1024: SCHEME_FALCON1024 } as const
 const NAME = { 44: 'ML-DSA-44', 65: 'ML-DSA-65', 512: 'Falcon-512', 1024: 'Falcon-1024' } as const
 const NIST_CATEGORY = { 44: 2, 65: 3, 512: 1, 1024: 5 } as const
@@ -60,6 +61,13 @@ export function schemeOfLevel(level: KeyLevel): number {
 export function keysFromSeed(seed: Uint8Array, level: KeyLevel = DEFAULT_LEVEL): AccountKeys {
   const { publicKey, secretKey } = ALG[level].keygen(seed)
   return { level, publicKey, secretKey }
+}
+
+/** The key from what an imported account has: its seed, or the whole secret key. Throws for any other length. */
+export function keysFromMaterial(material: Uint8Array, level: KeyLevel): AccountKeys {
+  if (material.length === SEED_SIZE[level]) return keysFromSeed(material, level)
+  if (material.length !== SECRET_KEY_SIZE[level]) throw new Error(`Not a ${NAME[level]} private key`)
+  return { level, publicKey: ALG[level].getPublicKey(material), secretKey: material }
 }
 
 export function newMnemonic(): string {

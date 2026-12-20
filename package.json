@@ -1,6 +1,6 @@
 {
   "name": "antelope-pq-wallet",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "description": "Browser extension wallet with post-quantum (ML-DSA) keys for Antelope chains, through the pqauth contract. Testnet only, not reviewed.",
   "license": "MIT",
@@ -13,10 +13,13 @@
     "test:core": "node scripts/build.mjs && node test/dist/core-test.mjs",
     "test:chain": "node scripts/build.mjs && node test/dist/chain-test.mjs",
     "test:e2e": "node scripts/build.mjs && node test/e2e.mjs",
+    "test:worker": "node test/worker-test.mjs",
+    "test:import": "node scripts/build.mjs && node test/import-test.mjs",
     "test:relayer": "node scripts/build.mjs && node test/dist/relayer-test.mjs",
     "test:ui": "node scripts/build.mjs && node test/e2e-ui.mjs"
   },
   "dependencies": {
+    "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
     "@noble/post-quantum": "0.7.1",
     "@scure/bip39": "2.4.0",

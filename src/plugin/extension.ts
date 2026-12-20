@@ -1,11 +1,14 @@
 // WharfKit plugin for the Antelope PQ Wallet browser extension. The extension holds the ML-DSA key, decodes the
 // actions itself and asks the user; this plugin only finds it (EIP-6963), sends the payload and checks the answer.
-import { Signature, WalletPluginMetadata, type LoginContext, type PublicKey, type WalletPluginLoginResponse } from '@wharfkit/session'
+import {
+  PermissionLevel, PublicKey, Serializer, Signature, Transaction, WalletPluginMetadata,
+  type LoginContext, type ResolvedSigningRequest, type TransactContext, type WalletPluginLoginResponse, type WalletPluginSignResponse,
+} from '@wharfkit/session'
 import { hexToBytes } from '@noble/hashes/utils.js'
 
 import { levelOfPublicKey, verifyText } from '../core/keys.js'
 import { type PqPayload } from '../core/signing.js'
-import { WALLET_INFO } from '../extension/shared.js'
+import { WALLET_INFO, type SiteAccount } from '../extension/shared.js'
 import { PqWalletPlugin, type PqPluginOptions } from './common.js'
 
 export interface Eip1193Like {
@@ -33,6 +36,12 @@ export function discoverPqExtension(ms = 300): Promise<Eip1193Like | undefined> 
 export interface WalletPluginPqExtensionOptions extends PqPluginOptions {
   provider?: Eip1193Like
   discoveryMs?: number
+  /**
+   * Also accept accounts with an ordinary K1 or R1 key that the user imported into the wallet. They log in as
+   * account@active (or the permission the key has) and sign the transaction itself, without pqauth and the relayer.
+   * Off by default: the app must then work with sessions that are not account@pq.
+   */
+  classic?: boolean
 }
 
 const unhex = (s: unknown, what: string) => {
@@ -61,11 +70,44 @@ export class WalletPluginPqExtension extends PqWalletPlugin {
   }
 
   async login(context: LoginContext): Promise<WalletPluginLoginResponse> {
-    const accounts = (await (await this.provider()).request({ method: 'pq_requestAccounts' })) as { publicKey?: string }[]
+    const provider = await this.provider()
+    const postQuantum = () => provider.request({ method: 'pq_requestAccounts' })
+    const accounts = (await (this.options.classic
+      ? provider.request({ method: 'antelope_requestAccounts', params: [{ chainId: String(context.chain?.id ?? '') || undefined }] }).catch((e) => {
+          // a wallet from before 0.3.0 knows only the post-quantum method
+          if (String((e as Error)?.message).includes('Unknown method')) return postQuantum()
+          throw e
+        })
+      : postQuantum())) as SiteAccount[]
+    if (accounts?.[0]?.type === 'classic') return this.loginClassic(context, accounts[0])
     const publicKey = unhex(accounts?.[0]?.publicKey, 'public key')
     const response = await this.loginWithKey(context, publicKey)
     this.data = { publicKey: accounts[0].publicKey!.toLowerCase() }
     return response
+  }
+
+  private loginClassic(context: LoginContext, a: SiteAccount): WalletPluginLoginResponse {
+    if (!context.chain) throw new Error('Choose a chain first')
+    if (!/^PUB_(K1|R1)_/.test(a.publicKey)) throw new Error(`Web apps cannot use a key of type ${a.keyName} yet: it can send tokens from the wallet itself`)
+    if (!a.authority) throw new Error('This key has no account on this chain. Choose its account in the wallet first')
+    this.data = { publicKey: a.publicKey, classic: true }
+    return { chain: context.chain.id, permissionLevel: PermissionLevel.from({ actor: a.authority.account, permission: a.authority.permission }) }
+  }
+
+  async sign(resolved: ResolvedSigningRequest, context: TransactContext): Promise<WalletPluginSignResponse> {
+    const { publicKey, classic } = this.data as { publicKey?: string; classic?: boolean }
+    if (!classic) return super.sign(resolved, context)
+    const transaction = Transaction.from(resolved.transaction)
+    const answer = (await (await this.provider()).request({
+      method: 'antelope_signTransaction',
+      params: [{ chainId: String(context.chain.id), transaction: Serializer.encode({ object: transaction }).hexString, publicKey }],
+    })) as { signature?: string }
+    if (typeof answer?.signature !== 'string') throw new Error('The wallet returned no signature')
+    const signature = Signature.from(answer.signature)
+    if (!signature.recoverDigest(transaction.signingDigest(context.chain.id)).equals(PublicKey.from(publicKey!))) {
+      throw new Error("The wallet's signature does not match this session's key")
+    }
+    return { signatures: [signature] }
   }
 
   protected signText(): Promise<Uint8Array> {
